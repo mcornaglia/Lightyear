@@ -1,0 +1,434 @@
+@import "./styles/tokens.css";
+@import "./styles/shell.css";
+@import "./styles/grid.css";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --platform-accent: 263 70% 50%;
+    --background: 248 42% 97%;
+    --foreground: 238 36% 13%;
+    --card: 0 0% 100%;
+    --card-foreground: 238 36% 13%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 238 36% 13%;
+    --primary: 263 70% 50%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 246 36% 93%;
+    --secondary-foreground: 238 32% 18%;
+    --muted: 246 36% 93%;
+    --muted-foreground: 238 19% 43%;
+    --accent: 248 40% 92%;
+    --accent-foreground: 238 32% 18%;
+    --destructive: 347 77% 50%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 247 28% 85%;
+    --input: 247 28% 85%;
+    --ring: 263 70% 50%;
+    --radius: 0.625rem;
+    --sidebar-background: 236 45% 6%;
+    --sidebar-foreground: 233 100% 97%;
+    --sidebar-primary: 258 90% 66%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 238 38% 13%;
+    --sidebar-accent-foreground: 233 100% 97%;
+    --sidebar-border: 238 34% 22%;
+    --sidebar-ring: 258 90% 66%;
+    --asymptote-line: #b45309;
+    --asymptote-label: #92400e;
+    --global-asymptote-line: #4f46e5;
+    --global-asymptote-label: #3730a3;
+  }
+
+  .dark {
+    --platform-accent: 258 90% 66%;
+    --background: 236 40% 8%;
+    --foreground: 233 100% 97%;
+    --card: 237 37% 14%;
+    --card-foreground: 233 100% 97%;
+    --popover: 237 40% 11%;
+    --popover-foreground: 233 100% 97%;
+    --primary: 258 90% 66%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 237 35% 19%;
+    --secondary-foreground: 233 100% 97%;
+    --muted: 237 35% 19%;
+    --muted-foreground: 235 28% 70%;
+    --accent: 240 34% 22%;
+    --accent-foreground: 233 100% 97%;
+    --destructive: 350 72% 45%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 237 33% 26%;
+    --input: 237 33% 26%;
+    --ring: 258 90% 66%;
+    --sidebar-background: 236 45% 6%;
+    --sidebar-foreground: 233 100% 97%;
+    --sidebar-primary: 258 90% 66%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 238 38% 13%;
+    --sidebar-accent-foreground: 233 100% 97%;
+    --sidebar-border: 238 34% 22%;
+    --sidebar-ring: 258 90% 66%;
+    --asymptote-line: #fbbf24;
+    --asymptote-label: #fde68a;
+    --global-asymptote-line: #818cf8;
+    --global-asymptote-label: #c7d2fe;
+  }
+}
+
+@layer components {
+  .execution-list-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 21rem), calc((100% - 1rem) / 2)), 1fr));
+    gap: 1rem;
+    align-items: start;
+  }
+
+  .variable-field[data-empty="true"]::before {
+    color: hsl(var(--muted-foreground));
+    content: attr(data-placeholder);
+    pointer-events: none;
+  }
+
+  .variable-field-single-line {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .variable-field-single-line::-webkit-scrollbar {
+    display: none;
+  }
+
+  .variable-field-secret {
+    -webkit-text-security: disc;
+  }
+
+  .variable-field-secret .variable-token {
+    -webkit-text-security: none;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-variant-numeric: tabular-nums;
+    caret-color: hsl(var(--primary));
+  }
+
+  /* Deep space blue-purple dark theme remap over zinc utility classes */
+  .dark .bg-zinc-950 {
+    background-color: var(--pz-canvas);
+  }
+  .dark .bg-zinc-950\/90 {
+    background-color: rgb(12 13 28 / 0.92);
+  }
+  .dark .bg-zinc-900 {
+    background-color: var(--pz-surface-sunken);
+  }
+  .dark .bg-zinc-900\/40 {
+    background-color: rgb(19 20 41 / 0.55);
+  }
+  .dark .bg-zinc-900\/50 {
+    background-color: rgb(19 20 41 / 0.65);
+  }
+  .dark .bg-zinc-800 {
+    background-color: var(--pz-surface-raised);
+  }
+  .dark .bg-zinc-800\/60 {
+    background-color: rgb(33 35 71 / 0.65);
+  }
+  .dark .bg-zinc-700 {
+    background-color: #2b2d58;
+  }
+  .dark .border-zinc-800 {
+    border-color: var(--pz-border);
+  }
+  .dark .border-zinc-800\/70 {
+    border-color: rgb(46 49 94 / 0.72);
+  }
+  .dark .border-zinc-700 {
+    border-color: #393c70;
+  }
+  .dark .border-zinc-600 {
+    border-color: #494d88;
+  }
+  .dark .text-zinc-100 {
+    color: var(--pz-text);
+  }
+  .dark .text-zinc-200 {
+    color: #dcdef7;
+  }
+  .dark .text-zinc-300 {
+    color: #bcc0e3;
+  }
+  .dark .text-zinc-400 {
+    color: #9ba0cc;
+  }
+  .dark .text-zinc-500 {
+    color: #8489b8;
+  }
+  .dark .text-zinc-600 {
+    color: #7479a8;
+  }
+  .dark .hover\:bg-zinc-900:hover {
+    background-color: #1a1c38;
+  }
+  .dark .hover\:bg-zinc-800:hover {
+    background-color: #262954;
+  }
+  .dark .hover\:bg-zinc-800\/60:hover {
+    background-color: rgb(38 41 84 / 0.65);
+  }
+  .dark .hover\:border-zinc-700:hover {
+    border-color: #434782;
+  }
+
+  /* Shared scrollbar language for native overflow and Radix scroll areas. */
+  :root {
+    --app-scrollbar-track: transparent;
+    --app-scrollbar-thumb: var(--pz-scrollbar);
+    --app-scrollbar-thumb-hover: #9f9bc7;
+  }
+  .dark {
+    --app-scrollbar-track: transparent;
+    --app-scrollbar-thumb: var(--pz-scrollbar);
+    --app-scrollbar-thumb-hover: #515596;
+  }
+  * {
+    scrollbar-color: var(--app-scrollbar-thumb) var(--app-scrollbar-track);
+    scrollbar-width: thin;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--app-scrollbar-track);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--app-scrollbar-thumb);
+    border: 3px solid var(--app-scrollbar-track);
+    border-radius: 999px;
+    min-height: 28px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--app-scrollbar-thumb-hover);
+  }
+  *::-webkit-scrollbar-corner {
+    background: var(--app-scrollbar-track);
+  }
+  [data-slot="scroll-area-scrollbar"] {
+    background: transparent;
+  }
+  [data-slot="scroll-area-thumb"] {
+    background: var(--app-scrollbar-thumb);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    transition: background-color 150ms ease;
+  }
+  [data-slot="scroll-area-scrollbar"]:hover [data-slot="scroll-area-thumb"] {
+    background: var(--app-scrollbar-thumb-hover);
+    background-clip: padding-box;
+  }
+  ::selection {
+    background: hsl(var(--platform-accent) / 0.32);
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--platform-accent));
+    outline-offset: 2px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Composed Starlight Light Theme — cool lavender-alabaster surfaces with
+ * deep cosmic ink and royal violet action accents (not an inverted dark theme).
+ * ------------------------------------------------------------------------- */
+@layer base {
+  .light {
+    --background: 248 42% 97%;
+    --foreground: 238 36% 13%;
+    --card: 0 0% 100%;
+    --card-foreground: 238 36% 13%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 238 36% 13%;
+    --primary: 263 70% 50%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 246 36% 93%;
+    --secondary-foreground: 238 32% 18%;
+    --muted: 246 36% 93%;
+    --muted-foreground: 238 19% 43%;
+    --accent: 248 40% 92%;
+    --accent-foreground: 238 32% 18%;
+    --destructive: 347 77% 50%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 247 28% 85%;
+    --input: 247 28% 85%;
+    --ring: 263 70% 50%;
+  }
+
+  /* Surfaces */
+  .light .bg-zinc-950 {
+    background-color: var(--pz-canvas);
+  }
+  .light .bg-zinc-900 {
+    background-color: var(--pz-surface);
+  }
+  .light .bg-zinc-800 {
+    background-color: var(--pz-surface-raised);
+  }
+  .light .bg-zinc-700 {
+    background-color: var(--pz-surface-sunken);
+  }
+  .light .bg-zinc-500\/15 {
+    background-color: rgb(92 94 148 / 0.12);
+  }
+
+  /* Borders */
+  .light .border-zinc-800 {
+    border-color: var(--pz-border);
+  }
+  .light .border-zinc-700 {
+    border-color: #c5c1e0;
+  }
+  .light .border-zinc-600 {
+    border-color: #b4afd4;
+  }
+  .light .border-zinc-500\/30 {
+    border-color: rgb(92 94 148 / 0.3);
+  }
+
+  /* Text (tinted from cosmic indigo foreground — never generic washed gray) */
+  .light .text-zinc-100 {
+    color: var(--pz-text);
+  }
+  .light .text-zinc-200 {
+    color: #212240;
+  }
+  .light .text-zinc-300 {
+    color: #383a5e;
+  }
+  .light .text-zinc-400 {
+    color: #4f5178;
+  }
+  .light .text-zinc-500 {
+    color: var(--pz-text-muted);
+  }
+  .light .text-zinc-600 {
+    color: #62648c;
+  }
+
+  /* Hover states */
+  .light .hover\:bg-zinc-900:hover {
+    background-color: #e6e3f6;
+  }
+  .light .hover\:bg-zinc-800:hover {
+    background-color: #dfdcf3;
+  }
+  .light .hover\:text-zinc-300:hover {
+    color: #36385c;
+  }
+  .light .hover\:text-zinc-200:hover {
+    color: #1f203d;
+  }
+
+  /* Accent & semantic text deepened for ≥4.5:1 AA readability on light surfaces */
+  .light .text-violet-400,
+  .light .text-violet-300 {
+    color: #6d28d9;
+  }
+  .light .text-violet-200 {
+    color: #5b21b6;
+  }
+  .light .text-indigo-400,
+  .light .text-indigo-300 {
+    color: #4338ca;
+  }
+  .light .text-emerald-400,
+  .light .text-emerald-500 {
+    color: #047857;
+  }
+  .light .text-sky-400 {
+    color: #0369a1;
+  }
+  .light .text-amber-400 {
+    color: #b45309;
+  }
+  .light .text-red-400 {
+    color: #dc2626;
+  }
+  .light .text-red-300 {
+    color: #b91c1c;
+  }
+
+  .light pre,
+  .light .font-mono {
+    color-scheme: light;
+  }
+}
+
+/* Deep-space astral sidebar (Lightyear shell): stays midnight indigo in both themes,
+   framing the workspace with clear visual hierarchy. */
+[data-pz-shell] {
+  --background: 236 45% 6%;
+  --foreground: 233 100% 97%;
+  --accent: 238 38% 13%;
+  --accent-foreground: 233 100% 97%;
+  --muted: 238 38% 13%;
+  --muted-foreground: 235 28% 67%;
+  --border: 238 34% 22%;
+  --input: 238 34% 22%;
+  --app-scrollbar-thumb: var(--pz-shell-scrollbar);
+  --app-scrollbar-thumb-hover: #4c5090;
+  color-scheme: dark;
+  background-color: var(--pz-shell) !important;
+  border-color: var(--pz-shell-border) !important;
+  color: var(--pz-shell-ink);
+}
+[data-pz-shell] .bg-zinc-950,
+[data-pz-shell] .bg-zinc-900 {
+  background-color: var(--pz-shell) !important;
+}
+[data-pz-shell] .bg-zinc-800,
+[data-pz-shell] .bg-zinc-700,
+[data-pz-shell] .hover\:bg-zinc-900:hover,
+[data-pz-shell] .hover\:bg-zinc-800:hover {
+  background-color: var(--pz-shell-raised) !important;
+}
+[data-pz-shell] .border-zinc-800,
+[data-pz-shell] .border-zinc-700,
+[data-pz-shell] .border-zinc-600 {
+  border-color: var(--pz-shell-border) !important;
+}
+[data-pz-shell] .text-zinc-100,
+[data-pz-shell] .text-zinc-200,
+[data-pz-shell] .text-zinc-300,
+[data-pz-shell] .hover\:text-zinc-200:hover,
+[data-pz-shell] .hover\:text-zinc-300:hover {
+  color: var(--pz-shell-ink) !important;
+}
+[data-pz-shell] .text-zinc-400,
+[data-pz-shell] .text-zinc-500,
+[data-pz-shell] .text-zinc-600 {
+  color: var(--pz-shell-muted) !important;
+}
+[data-pz-shell] .text-violet-400 { color: #a78bfa !important; }
+[data-pz-shell] .text-emerald-400 { color: #34d399 !important; }
+[data-pz-shell] .text-sky-400 { color: #38bdf8 !important; }
+[data-pz-shell] .text-amber-400 { color: #fbbf24 !important; }
+[data-pz-shell] .text-red-400 { color: #f87171 !important; }
+[data-pz-shell] input {
+  background-color: var(--pz-shell-raised);
+  color: var(--pz-shell-ink);
+}
+[data-pz-shell] :focus-visible {
+  outline-color: var(--pz-shell-focus);
+}

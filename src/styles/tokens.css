@@ -1,0 +1,112 @@
+:root {
+  /* Lightyear (LY) — Deep Space Blue-Purple Design Tokens */
+  --ly-void: #080915;
+  --ly-void-raised: #13142a;
+  --ly-void-border: #25274a;
+  --ly-starlight: #eef0ff;
+  --ly-starlight-muted: #969ac4;
+
+  --ly-space-950: #0c0d1c;
+  --ly-space-900: #131429;
+  --ly-space-850: #181a35;
+  --ly-space-800: #212347;
+  --ly-space-700: #2e315e;
+  --ly-space-600: #3d4175;
+  --ly-space-300: #9aa0cb;
+  --ly-space-100: #eef0ff;
+
+  --ly-paper: #f3f2fb;
+  --ly-paper-muted: #e8e6f7;
+  --ly-paper-sunken: #eceaf9;
+  --ly-paper-line: #d1cee8;
+  --ly-ink: #15162c;
+  --ly-ink-muted: #585a82;
+
+  --ly-violet: #8b5cf6;
+  --ly-violet-strong: #7c3aed;
+  --ly-violet-light: #a78bfa;
+  --ly-periwinkle: #818cf8;
+
+  /* Semantic tokens — Composed Starlight Light Mode */
+  --pz-canvas: var(--ly-paper);
+  --pz-surface: #ffffff;
+  --pz-surface-raised: var(--ly-paper-muted);
+  --pz-surface-sunken: var(--ly-paper-sunken);
+  --pz-border: var(--ly-paper-line);
+  --pz-text: var(--ly-ink);
+  --pz-text-muted: var(--ly-ink-muted);
+  --pz-success: #10b981;
+  --pz-warning: #d97706;
+  --pz-danger: #e11d48;
+  --pz-info: #4f46e5;
+  --pz-focus: #6d28d9;
+  --pz-radius-control: 0.5rem;
+  --pz-radius-surface: 0.75rem;
+  --pz-space-1: 0.25rem;
+  --pz-space-2: 0.5rem;
+  --pz-space-3: 0.75rem;
+  --pz-space-4: 1rem;
+  --pz-space-6: 1.5rem;
+  --pz-duration: 160ms;
+  --pz-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Deep-space astral navigation rail & sidebar (dark in both themes) */
+  --pz-shell: var(--ly-void);
+  --pz-shell-raised: var(--ly-void-raised);
+  --pz-shell-border: var(--ly-void-border);
+  --pz-shell-ink: var(--ly-starlight);
+  --pz-shell-muted: var(--ly-starlight-muted);
+  --pz-shell-focus: var(--ly-violet-light);
+  --pz-shell-scrollbar: #36396b;
+  --pz-scrollbar: #bbb7d9;
+  --pz-rail: 56px;
+  --pz-sidebar: 256px;
+  --pz-shell-header: 48px;
+  --ly-accent: #6d28d9;
+
+  /* Data grid — Starlight Light Mode */
+  --pz-grid-bg: #ffffff;
+  --pz-grid-header-bg: #efedf9;
+  --pz-grid-border: #dad7ee;
+  --pz-grid-row-hover: #f5f4fc;
+  --pz-grid-row-selected: #ece7fe;
+  --pz-grid-edge: #6d28d9;
+  --pz-grid-text: #15162c;
+  --pz-grid-muted: #585a82;
+  --pz-grid-radius: 8px;
+}
+
+:root.dark,
+:root[data-lightyear-theme="dark"] {
+  /* Semantic tokens — Deep Space Blue-Purple Dark Mode */
+  --pz-canvas: var(--ly-space-950);
+  --pz-surface: var(--ly-space-850);
+  --pz-surface-raised: var(--ly-space-800);
+  --pz-surface-sunken: var(--ly-space-900);
+  --pz-border: var(--ly-space-700);
+  --pz-text: var(--ly-space-100);
+  --pz-text-muted: var(--ly-space-300);
+  --pz-success: #34d399;
+  --pz-warning: #fbbf24;
+  --pz-danger: #fb7185;
+  --pz-info: #818cf8;
+  --pz-focus: var(--ly-violet-light);
+  --ly-accent: var(--ly-violet);
+
+  --pz-shell: #080915;
+  --pz-shell-raised: #141630;
+  --pz-shell-border: #26284f;
+  --pz-shell-muted: #9296c2;
+  --pz-shell-scrollbar: #36396b;
+  --pz-scrollbar: #3a3d6e;
+
+  /* Data grid — Deep Space Dark Mode */
+  --pz-grid-bg: #14152b;
+  --pz-grid-header-bg: #0f1023;
+  --pz-grid-border: #282a52;
+  --pz-grid-row-hover: #1b1d3a;
+  --pz-grid-row-selected: #241f4f;
+  --pz-grid-edge: #8b5cf6;
+  --pz-grid-text: #eef0ff;
+  --pz-grid-muted: #9aa0cb;
+}

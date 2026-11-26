@@ -1,0 +1,127 @@
+/* Lightyear (LY) deep-space shell and collapsible sidebar layout */
+
+:where(html) { scrollbar-color: var(--pz-scrollbar) transparent; }
+:where(*) { scrollbar-width: thin; }
+:where(.ly-sidebar, .ly-rail) { scrollbar-color: var(--pz-shell-scrollbar) transparent; }
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: var(--pz-scrollbar) padding-box; }
+  .ly-sidebar ::-webkit-scrollbar-thumb, .ly-sidebar::-webkit-scrollbar-thumb { background-color: var(--pz-shell-scrollbar); }
+}
+
+/* Collapsible workspace sidebar (supports both standalone ly- and hosted pz- rails) */
+html.ly-sidebar-collapsed,
+html.pz-sidebar-collapsed { --pz-tree-width: 0px !important; }
+html.ly-sidebar-collapsed :has(> [data-ly-collapse]),
+html.pz-sidebar-collapsed :has(> [data-ly-collapse]) {
+  width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border-width: 0 !important;
+  overflow: hidden !important;
+  visibility: hidden;
+}
+html.ly-sidebar-collapsed :has(> [data-ly-collapse]) + [role="separator"],
+html.pz-sidebar-collapsed :has(> [data-ly-collapse]) + [role="separator"] {
+  display: none;
+}
+
+.ly-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: var(--pz-rail, 56px);
+  flex: none;
+  height: 100%;
+  padding: 12px 0;
+  background: linear-gradient(180deg, #0b0c1e 0%, #080915 100%);
+  border-right: 1px solid var(--pz-shell-border, #25274a);
+  color: var(--pz-shell-muted, #969ac4);
+}
+
+.ly-rail-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-decoration: none;
+  color: var(--pz-shell-ink, #eef0ff);
+  padding: 2px 0;
+}
+
+.ly-rail-brand-badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 35%, #232450 0%, #13142a 100%);
+  border: 1px solid #323568;
+  transition: border-color var(--pz-duration, 160ms) var(--pz-ease), transform var(--pz-duration, 160ms) var(--pz-ease);
+}
+
+.ly-rail-brand:hover .ly-rail-brand-badge {
+  border-color: var(--ly-violet-light, #a78bfa);
+  transform: translateY(-1px);
+}
+
+.ly-rail-brand-badge img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.ly-rail-sep {
+  width: 24px;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--pz-shell-border, #25274a);
+}
+
+.ly-rail-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--pz-duration, 160ms) var(--pz-ease), color var(--pz-duration, 160ms) var(--pz-ease);
+}
+
+.ly-rail-btn:hover {
+  background: var(--pz-shell-raised, #141630);
+  color: var(--pz-shell-ink, #eef0ff);
+}
+
+.ly-rail-btn[aria-current="page"],
+.ly-rail-btn.active {
+  background: #1d1e42;
+  color: #eef0ff;
+  position: relative;
+}
+
+.ly-rail-btn[aria-current="page"]::before,
+.ly-rail-btn.active::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ly-violet, #8b5cf6);
+}
+
+.ly-rail-btn:focus-visible {
+  outline: 2px solid var(--pz-shell-focus, #a78bfa);
+  outline-offset: 2px;
+}

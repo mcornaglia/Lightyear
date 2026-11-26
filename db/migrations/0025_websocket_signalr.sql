@@ -1,0 +1,1 @@
+ALTER TABLE `requests` ADD `wsSignalR` integer DEFAULT false NOT NULL;

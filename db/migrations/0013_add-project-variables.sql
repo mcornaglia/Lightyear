@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `variables` text DEFAULT '[]' NOT NULL;

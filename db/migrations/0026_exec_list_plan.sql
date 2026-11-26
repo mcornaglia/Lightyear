@@ -1,0 +1,1 @@
+ALTER TABLE `exec_lists` ADD `plan` text;

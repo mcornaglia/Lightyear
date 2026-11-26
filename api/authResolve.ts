@@ -1,0 +1,96 @@
+import { eq } from "drizzle-orm";
+import { getDb } from "./queries/connection";
+import { collections, folders, projects } from "@db/schema";
+import { folderAncestors } from "./tree";
+
+/**
+ * An auth config with "inherit" already resolved away — ready for the
+ * runner to turn into an Authorization header.
+ */
+export type ResolvedAuth = {
+  authType: "none" | "basic" | "bearer" | "entra" | "session";
+  bearerToken: string | null;
+  basicUsername: string | null;
+  basicPassword: string | null;
+  authScope: string | null;
+};
+
+const NO_AUTH: ResolvedAuth = {
+  authType: "none",
+  bearerToken: null,
+  basicUsername: null,
+  basicPassword: null,
+  authScope: null,
+};
+
+type AuthCarrier = {
+  authType: string;
+  bearerToken: string | null;
+  basicUsername: string | null;
+  basicPassword: string | null;
+  authScope: string | null;
+};
+
+function concrete(entry: AuthCarrier): ResolvedAuth | null {
+  if (entry.authType === "inherit") return null;
+  return {
+    authType: entry.authType as ResolvedAuth["authType"],
+    bearerToken: entry.bearerToken,
+    basicUsername: entry.basicUsername,
+    basicPassword: entry.basicPassword,
+    authScope: entry.authScope,
+  };
+}
+
+/**
+ * Resolves the effective auth for a request by walking the hierarchy
+ * request → folder (and enclosing folders/topics) → collection → project. The closest level whose
+ * authType is not "inherit" wins (an explicit "none" stops the chain,
+ * disabling auth inherited from above). Falls back to no auth.
+ */
+export async function resolveAuth(
+  self: AuthCarrier,
+  parent: { folderId?: number | null; collectionId?: number | null },
+): Promise<ResolvedAuth> {
+  const own = concrete(self);
+  if (own) return own;
+
+  const db = getDb();
+
+  if (parent.folderId != null) {
+    const folder = await db.query.folders.findFirst({
+      where: eq(folders.id, parent.folderId),
+    });
+    if (folder) {
+      const auth = concrete(folder);
+      if (auth) return auth;
+      // Folders nest in the shared tree: walk the enclosing folders/topics too.
+      for (const nodeId of await folderAncestors(folder.nodeId)) {
+        const outer = await db.query.folders.findFirst({ where: eq(folders.nodeId, nodeId) });
+        const outerAuth = outer && concrete(outer);
+        if (outerAuth) return outerAuth;
+      }
+    }
+  }
+
+  if (parent.collectionId != null) {
+    const collection = await db.query.collections.findFirst({
+      where: eq(collections.id, parent.collectionId),
+    });
+    if (collection) {
+      const auth = concrete(collection);
+      if (auth) return auth;
+      if (collection.projectId != null) {
+        const project = await db.query.projects.findFirst({
+          where: eq(projects.id, collection.projectId),
+        });
+        if (project) {
+          const auth = concrete(project);
+          if (auth) return auth;
+        }
+      }
+    }
+  }
+
+  return NO_AUTH;
+}

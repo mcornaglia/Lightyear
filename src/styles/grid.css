@@ -1,0 +1,39 @@
+/* Lightyear data grid & toolbar styles */
+
+.pz-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  border: 1px solid var(--pz-grid-border);
+  border-radius: var(--pz-grid-radius);
+  background: var(--pz-grid-bg);
+  color: var(--pz-grid-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pz-table th {
+  height: 38px;
+  padding: 0 14px;
+  background: var(--pz-grid-header-bg);
+  border-bottom: 1px solid var(--pz-grid-border);
+  color: var(--pz-grid-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.pz-table td {
+  height: 40px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--pz-grid-border);
+}
+
+.pz-table tbody tr:last-child td { border-bottom: 0; }
+.pz-table tbody tr:hover td { background: var(--pz-grid-row-hover); }
+.pz-table tbody tr[aria-selected="true"] td { background: var(--pz-grid-row-selected); }
+.pz-table tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 0 var(--pz-grid-edge); }

@@ -1,0 +1,1 @@
+ALTER TABLE `requests` ADD `wsTokenInUrl` integer DEFAULT false NOT NULL;
