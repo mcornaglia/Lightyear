@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Columns2,
   Copy,
+  Download,
   History,
   Layers,
   ListOrdered,
@@ -23,6 +24,7 @@ import {
   Square,
   Timer,
   Trash2,
+  Upload,
   Users,
   X,
 } from "lucide-react";
@@ -724,6 +726,24 @@ function ListCard({
     },
     onError: (e) => toast.error(e.message),
   });
+  const [exporting, setExporting] = useState(false);
+  const exportList = async () => {
+    setExporting(true);
+    try {
+      const { bundle, skipped } = await utils.lists.export.fetch({ id: list.id });
+      const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${list.name.replace(/[^\w-]+/g, "_")}.execution-list.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(skipped ? `Exported "${list.name}" — ${skipped} deleted API${skipped === 1 ? "" : "s"} left out` : `Exported "${list.name}"`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
   const del = trpc.lists.delete.useMutation({
     onSuccess: () => {
       try {
@@ -800,6 +820,10 @@ function ListCard({
             <Button size="sm" variant="outline" className="h-7 border-zinc-800 px-2" title="Clone list" aria-label="Clone list"
               onClick={() => setCloneOpen(true)}>
               <Copy className="h-3.5 w-3.5" />
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 border-zinc-800 px-2" title="Export list to a file" aria-label="Export list"
+              disabled={exporting} onClick={exportList}>
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             </Button>
             <Button size="sm" variant="outline" className="h-7 border-zinc-800 px-2" title="Delete list" aria-label="Delete list"
               disabled={del.isPending} onClick={() => del.mutate({ id: list.id })}>
@@ -1028,6 +1052,23 @@ export default function Lists() {
   const [createRun, setCreateRun] = useState<RunSettings>(DEFAULT_RUN);
   const [createFull, setCreateFull] = useState(false);
   const [recapRunId, setRecapRunId] = useState<number | null>(null);
+  const importInput = useRef<HTMLInputElement>(null);
+
+  const importList = trpc.lists.import.useMutation({
+    onSuccess: (result) => {
+      utils.lists.list.invalidate();
+      utils.requests.listAll.invalidate();
+      utils.requestInstances.listAll.invalidate();
+      const { projects, collections, requests, instances } = result.created;
+      const added = [[projects, "project"], [collections, "collection"], [requests, "API"], [instances, "instance"]]
+        .filter(([count]) => (count as number) > 0).map(([count, label]) => `${count} new ${label}${count === 1 ? "" : "s"}`);
+      toast.success(`Imported "${result.name}" (${result.items} APIs)${added.length ? ` — ${added.join(", ")}` : " — all APIs already existed"}`);
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const pickImportFile = async (file: File | undefined) => {
+    if (file) importList.mutate({ json: await file.text() });
+  };
 
   const create = trpc.lists.create.useMutation({
     onSuccess: () => {
@@ -1069,14 +1110,25 @@ export default function Lists() {
               Run suites with up to 200 users. Click a list's APIs to arrange them into an execution schema.
             </p>
           </div>
-          <Button
-            size="sm"
-            className="bg-violet-600 text-white hover:bg-violet-500"
-            onClick={() => setCreateOpen(true)}
-          >
-            <Plus className="mr-1 h-4 w-4" />
-            New list
-          </Button>
+          <div className="flex items-center gap-2">
+            <input
+              ref={importInput} type="file" accept=".json,application/json" className="hidden"
+              onChange={(e) => { pickImportFile(e.target.files?.[0]); e.target.value = ""; }}
+            />
+            <Button size="sm" variant="outline" className="border-zinc-800" disabled={importList.isPending}
+              title="Import an execution list exported from another Lightyear instance" onClick={() => importInput.current?.click()}>
+              {importList.isPending ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Upload className="mr-1 h-4 w-4" />}
+              Import list
+            </Button>
+            <Button
+              size="sm"
+              className="bg-violet-600 text-white hover:bg-violet-500"
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus className="mr-1 h-4 w-4" />
+              New list
+            </Button>
+          </div>
         </div>
 
         {lists.length === 0 ? (

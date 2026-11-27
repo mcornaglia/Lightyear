@@ -3,13 +3,16 @@ import { asc, eq, inArray } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import {
+  authTypes,
   execListItems,
   execLists,
+  httpMethods,
   requestInstances,
   requests,
   virtualUsers,
 } from "@db/schema";
 import { startExecList } from "./runner";
+import { exportListBundle, importListBundle, LIST_BUNDLE_FORMAT, type ListBundle } from "./listTransfer";
 
 /** One stage of an execution schema; `itemIds` index list items (create: positions). */
 const stageInput = z.object({
@@ -31,6 +34,45 @@ const runInput = z.object({
 });
 // `run` is optional only so schemas saved before it existed still load; the UI always sends it.
 const planInput = z.object({ stages: z.array(stageInput).min(1).max(100), run: runInput.optional() });
+
+const text = (max = 100_000) => z.string().max(max);
+const bundleVariable = z.object({ key: text(128), value: text(1_000_000), enabled: z.boolean() });
+const bodyTypes = z.enum(["none", "json", "text", "form", "multipart"]);
+const bundleSchema = z.object({
+  format: z.literal(LIST_BUNDLE_FORMAT),
+  version: z.literal(1),
+  exportedAt: z.string(),
+  list: z.object({
+    name: text(255),
+    items: z.array(z.object({ api: z.number().int().min(0), instance: z.number().int().min(0).nullable() })).min(1).max(1000),
+    plan: planInput.nullable(),
+  }),
+  apis: z.array(z.object({
+    project: z.object({
+      name: text(255),
+      variables: z.array(bundleVariable).max(1000),
+      environments: z.array(z.object({
+        name: text(255), color: text(32).optional(), confirmSend: z.boolean().optional(), variables: z.array(bundleVariable).max(1000),
+      })).max(100),
+    }).nullable(),
+    collection: text(255).min(1),
+    folder: text(255).nullable(),
+    request: z.object({
+      name: text(255).min(1), method: z.enum(httpMethods), url: text(), headers: text(1_000_000), body: text(5_000_000).nullable(),
+      bodyType: bodyTypes, authType: z.enum(authTypes), authScope: text().nullable(), timeoutMs: z.number().int().min(0),
+      wsMatch: text().nullable(), wsListenUrl: text().nullable(), wsListenMessage: text().nullable(),
+      wsTokenInUrl: z.boolean(), wsSignalR: z.boolean(),
+    }),
+    instances: z.array(z.object({
+      name: text(255).min(1), selectionSummary: text().nullable(), url: text(), body: text(5_000_000).nullable(), bodyType: bodyTypes,
+    })).max(1000),
+  })).min(1).max(1000),
+}).superRefine((bundle, ctx) => {
+  const { items, plan } = bundle.list;
+  const broken = items.some((item) => !bundle.apis[item.api] || (item.instance != null && !bundle.apis[item.api].instances[item.instance]))
+    || plan?.stages.some((stage) => stage.itemIds.some((position) => position < 0 || position >= items.length));
+  if (broken) ctx.addIssue({ code: "custom", message: "The file references an API that is not in it" });
+});
 
 export const listsRouter = createRouter({
   /** All execution lists with their member APIs. */
@@ -201,6 +243,29 @@ export const listsRouter = createRouter({
         tx.update(execLists).set({ plan }).where(eq(execLists.id, copy.id)).run();
         return { ...copy, plan };
       });
+    }),
+
+  /** A portable copy of the list (APIs by definition, schema included) for `import` on another instance. Credentials are left out. */
+  export: publicQuery
+    .input(z.object({ id: z.number() }))
+    .query(({ input }) => exportListBundle(getDb(), input.id)),
+
+  /** Rebuild an exported list here, reusing APIs that already exist (same project, collection, folder and name). */
+  import: publicQuery
+    .input(z.object({ json: z.string().min(2).max(50_000_000) }))
+    .mutation(({ input }) => {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(input.json);
+      } catch {
+        throw new Error("That file is not valid JSON");
+      }
+      const parsed = bundleSchema.safeParse(raw);
+      if (!parsed.success) throw new Error(`Not a Lightyear execution list export: ${parsed.error.issues[0]?.message ?? "invalid file"}`);
+      const db = getDb();
+      const names = new Set(db.select({ name: execLists.name }).from(execLists).all().map((row) => row.name.toLowerCase()));
+      const { list, made } = db.transaction((tx) => importListBundle(tx, parsed.data as ListBundle, names));
+      return { id: list.id, name: list.name, items: parsed.data.list.items.length, created: made };
     }),
 
   delete: publicQuery
