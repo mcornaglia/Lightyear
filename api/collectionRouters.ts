@@ -10,7 +10,9 @@ import {
   runResults,
 } from "@db/schema";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { parseCollectionJson } from "./importCollection";
+import { parseCollectionJson, type FolderStep } from "./importCollection";
+import { adoptImportedFolders, treeNodes, type ImportedFolder } from "./tree";
+import { pathOf } from "../shared/tree";
 import { parseCurl } from "./parseCurl";
 import { authConfigInput } from "./projectsRouter";
 import {
@@ -109,7 +111,22 @@ export const collectionsRouter = createRouter({
         .from(folders)
         .where(eq(folders.collectionId, input.id))
         .orderBy(asc(folders.sortOrder), asc(folders.id));
-      const folderName = new Map(folderRows.map((f) => [f.id, f.name]));
+      const folderById = new Map(folderRows.map((f) => [f.id, f]));
+      const nodes = await treeNodes();
+      // Topics/folders between the collection and the request, outermost first.
+      const folderPathOf = (r: (typeof reqs)[number]): FolderStep[] => {
+        const nodeId = r.nodeId ?? (r.folderId != null ? folderById.get(r.folderId)?.nodeId : null);
+        const path = pathOf(nodes, nodeId);
+        const at = path.findIndex((node) => node.id === col.nodeId);
+        if (at >= 0) {
+          return path
+            .slice(at + 1)
+            .filter((node) => node.type === "topic" || node.type === "folder")
+            .map((node) => ({ name: node.name, type: node.type as FolderStep["type"] }));
+        }
+        const folder = r.folderId != null ? folderById.get(r.folderId) : undefined;
+        return folder ? [{ name: folder.name, type: "folder" }] : [];
+      };
       const reqs = await db
         .select()
         .from(requests)
@@ -131,8 +148,9 @@ export const collectionsRouter = createRouter({
           basicPassword: r.basicPassword,
           authScope: r.authScope,
           timeoutMs: r.timeoutMs,
-          folder:
-            r.folderId != null ? (folderName.get(r.folderId) ?? null) : null,
+          // Joined path for readers that only know a single folder name.
+          folder: folderPathOf(r).map((step) => step.name).join(" / ") || null,
+          folderPath: folderPathOf(r),
         })),
       };
     }),
@@ -157,30 +175,39 @@ export const collectionsRouter = createRouter({
         })
         .returning({ id: collections.id });
 
-      // Create folder entities for every distinct folder name first.
-      const folderNames = [
-        ...new Set(
-          parsed.requests
-            .map((r) => r.folder)
-            .filter((f): f is string => f != null && f !== ""),
-        ),
-      ];
-      const folderIdByName = new Map<string, number>();
-      for (const [i, fname] of folderNames.entries()) {
-        const [{ id: fid }] = await db
-          .insert(folders)
-          .values({ collectionId, name: fname, sortOrder: i })
-          .returning({ id: folders.id });
-        folderIdByName.set(fname, fid);
+      // One folder row per distinct path prefix, parents before children.
+      const stepsOf = (r: (typeof parsed.requests)[number]): FolderStep[] =>
+        r.folderPath?.length ? r.folderPath : r.folder ? [{ name: r.folder, type: "folder" }] : [];
+      const pathKey = (steps: FolderStep[]) => JSON.stringify(steps.map((s) => [s.type, s.name]));
+      const created = new Map<string, ImportedFolder>();
+      for (const req of parsed.requests) {
+        const steps = stepsOf(req);
+        for (let depth = 1; depth <= steps.length; depth++) {
+          const key = pathKey(steps.slice(0, depth));
+          if (created.has(key)) continue;
+          const { name, type } = steps[depth - 1];
+          const [{ id: rowId }] = await db
+            .insert(folders)
+            .values({ collectionId, name, sortOrder: created.size })
+            .returning({ id: folders.id });
+          created.set(key, {
+            key,
+            parentKey: depth > 1 ? pathKey(steps.slice(0, depth - 1)) : null,
+            type,
+            name,
+            rowId,
+          });
+        }
       }
+      const nodeIdByKey = await adoptImportedFolders(collectionId, [...created.values()]);
 
       for (const [i, req] of parsed.requests.entries()) {
+        const folderKey = pathKey(stepsOf(req));
+        const folder = created.get(folderKey);
         await db.insert(requests).values({
           collectionId,
-          folderId:
-            req.folder != null
-              ? (folderIdByName.get(req.folder) ?? null)
-              : null,
+          folderId: folder?.rowId ?? null,
+          nodeId: nodeIdByKey.get(folderKey),
           name: req.name,
           method: req.method,
           url: req.url,
@@ -199,7 +226,7 @@ export const collectionsRouter = createRouter({
         collectionId,
         name: parsed.name,
         imported: parsed.requests.length,
-        folders: folderNames.length,
+        folders: created.size,
         warnings: parsed.warnings,
       };
     }),

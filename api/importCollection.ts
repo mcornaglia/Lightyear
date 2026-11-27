@@ -23,7 +23,11 @@ export type ParsedRequest = {
   basicPassword: string | null;
   // Folder name inside the collection (null = collection root)
   folder: string | null;
+  // Nested placement (outermost first); only the native format carries it. Wins over `folder`.
+  folderPath?: FolderStep[];
 };
+
+export type FolderStep = { name: string; type: "topic" | "folder" };
 
 export type ParsedCollection = {
   name: string;
@@ -522,6 +526,18 @@ function walkPmItems(
 
 // ── Native format ───────────────────────────────────────────────────────────
 
+// A topic can only sit directly under the collection; every deeper level is a folder.
+function parseFolderPath(raw: unknown): FolderStep[] {
+  if (!Array.isArray(raw)) return [];
+  const steps: FolderStep[] = [];
+  for (const step of raw as Record<string, unknown>[]) {
+    const name = String(step?.name ?? "").trim();
+    if (!name) continue;
+    steps.push({ name, type: steps.length === 0 && step.type === "topic" ? "topic" : "folder" });
+  }
+  return steps;
+}
+
 function parseNative(
   obj: Record<string, unknown>,
   warnings: string[],
@@ -529,6 +545,7 @@ function parseNative(
   const list = Array.isArray(obj.requests) ? obj.requests : [];
   const requests = list.map((r: Record<string, unknown>) => {
     const name = String(r.name ?? "Unnamed");
+    const folderPath = parseFolderPath(r.folderPath);
     const authTypeRaw = String(r.authType ?? "inherit");
     return {
       name,
@@ -555,10 +572,12 @@ function parseNative(
       bearerToken: r.bearerToken != null ? String(r.bearerToken) : null,
       basicUsername: r.basicUsername != null ? String(r.basicUsername) : null,
       basicPassword: r.basicPassword != null ? String(r.basicPassword) : null,
-      folder:
-        r.folder != null && String(r.folder).trim() !== ""
+      folder: folderPath.length
+        ? folderPath.map((step) => step.name).join(" / ")
+        : r.folder != null && String(r.folder).trim() !== ""
           ? String(r.folder).trim()
           : null,
+      folderPath,
     };
   });
   return {

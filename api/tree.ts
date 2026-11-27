@@ -202,6 +202,48 @@ export async function syncTree(): Promise<TreeNode[]> {
   return nodes;
 }
 
+export type ImportedFolder = { key: string; parentKey: string | null; type: "topic" | "folder"; name: string; rowId: number };
+
+/**
+ * Binds the folder rows of a freshly imported collection to nested tree nodes and returns each node id by key.
+ * Returns an empty map when the tree is unavailable; the next sync then files the folders flat under the collection.
+ */
+export async function adoptImportedFolders(collectionId: number, imported: ImportedFolder[]): Promise<Map<string, string>> {
+  const nodeIds = new Map<string, string>();
+  if (!imported.length) return nodeIds;
+  try {
+    await syncTree();
+    const db = getDb();
+    const collection = await db.query.collections.findFirst({ where: eq(collections.id, collectionId) });
+    if (!collection?.nodeId) return nodeIds;
+    const entries = imported.map((folder) => ({
+      key: folder.key,
+      parentKey: folder.parentKey,
+      parentNodeId: folder.parentKey ? undefined : collection.nodeId,
+      type: folder.type,
+      name: folder.name,
+      appId: `f${folder.rowId}`,
+    }));
+    const map = isProjectZHosted()
+      ? (
+          await gatewayJson<{ map: Record<string, string> }>("/api/platform/tree/adopt", {
+            method: "POST",
+            body: JSON.stringify({ app: "lightyear", entries }),
+          })
+        ).map
+      : adoptNodes(entries);
+    for (const folder of imported) {
+      const nodeId = map[folder.key];
+      if (!nodeId) continue;
+      await db.update(folders).set({ nodeId }).where(eq(folders.id, folder.rowId));
+      nodeIds.set(folder.key, nodeId);
+    }
+  } catch {
+    /* gateway busy: the next sync adopts the folders flat */
+  }
+  return nodeIds;
+}
+
 /** Deletes a node and its descendants from the local tree; requests inside become Unfiled. */
 export async function removeTreeNode(id: string): Promise<string[]> {
   const doomed = deleteTreeNode(id);
