@@ -1,3 +1,4 @@
+import tls from "node:tls";
 import { Agent, type Dispatcher } from "undici";
 import { getDb } from "./queries/connection";
 
@@ -14,6 +15,7 @@ export const DEFAULT_TLS_SETTINGS: TlsSettings = {
 };
 
 export function buildDispatcher(settings: TlsSettings): Dispatcher {
+  const ca = trustedCas(settings.caCert);
   return new Agent({
     // Undici otherwise stops waiting for headers/body data after its transport
     // defaults. A request's optional manual cutoff is enforced by the runner.
@@ -21,9 +23,17 @@ export function buildDispatcher(settings: TlsSettings): Dispatcher {
     bodyTimeout: 0,
     connect: {
       rejectUnauthorized: settings.validateCertificates,
-      ...(settings.caCert.trim() ? { ca: settings.caCert } : {}),
+      ...(ca ? { ca } : {}),
     },
   });
+}
+
+// Node trusts only its bundled CAs, so private CAs the browser and OS trust (corporate TLS) fail with
+// "unable to get local issuer certificate": add the OS store where Node can read it (22.15+).
+function trustedCas(custom: string) {
+  const system = "getCACertificates" in tls ? tls.getCACertificates("system") : [];
+  if (system.length === 0) return custom.trim() ? custom : undefined;
+  return [...tls.getCACertificates("default"), ...system, ...(custom.trim() ? [custom] : [])];
 }
 
 let cached: { key: string; dispatcher: Dispatcher } | null = null;

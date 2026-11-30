@@ -78,6 +78,8 @@ export const authTypes = [
   "entra",
   // Signs in once (config JSON in authScope) and sends the cookies it sets.
   "session",
+  // Signs in once in a browser window (site URL in authScope) and sends the cookies it captured.
+  "browser",
 ] as const;
 
 export const projects = sqliteTable("projects", {

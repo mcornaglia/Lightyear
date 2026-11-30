@@ -28,6 +28,8 @@ import { WS_DEFAULT_TIMEOUT_MS, wsExchange, type WsExchangeResult } from "./webs
 import { effectiveProjectVariables, isSecretKey } from "../src/lib/projectVariables";
 import { parseSessionLogin } from "../src/lib/sessionLogin";
 import { loginCookie, looksLoggedOut } from "./sessionCookie";
+import { parseBrowserAuth } from "../src/lib/browserAuth";
+import { browserCookieHeader, browserSiteUrl, refreshBrowserSession } from "./browserSession";
 import { openSecrets } from "./projectSecrets";
 import {
   interpolateVariables,
@@ -80,6 +82,13 @@ function snapshotRequestHeaders(headers: Record<string, string>) {
   );
 }
 
+const UNTRUSTED_CERTIFICATE = new Set([
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+]);
+
 function formatTimeout(timeoutMs: number) {
   if (timeoutMs === 3_600_000) return "1 hour";
   if (timeoutMs % 60_000 === 0) return `${timeoutMs / 60_000} minutes`;
@@ -108,6 +117,9 @@ function networkErrorMessage(
     return `The target API stopped sending response data for ${formatTimeout(timeoutMs)}.`;
   }
   if (cause instanceof Error && cause.message) {
+    if (causeCode != null && UNTRUSTED_CERTIFICATE.has(causeCode)) {
+      return `Network request failed: ${cause.message}. The server's certificate comes from a certificate authority Lightyear does not trust: add its root CA (PEM) in Settings → TLS, or turn off certificate verification there.`;
+    }
     return `Network request failed: ${cause.message}`;
   }
   return error instanceof Error ? error.message : String(error);
@@ -241,6 +253,7 @@ async function runRequest(
     | "basicPassword"
     | "authScope"
   > & {
+    authOwner?: string | null;
     wsMatch?: string | null;
     wsListenUrl?: string | null;
     wsListenMessage?: string | null;
@@ -303,8 +316,8 @@ async function runRequest(
           "basic auth password",
         )
       : req.basicPassword;
-    // A session login's JSON is resolved by the login call itself.
-    const authScope = req.authScope && req.authType !== "session"
+    // A session or browser login's JSON is resolved by the login itself.
+    const authScope = req.authScope && req.authType !== "session" && req.authType !== "browser"
       ? interpolateVariables(req.authScope, variables, "authentication scope")
       : req.authScope;
 
@@ -341,6 +354,16 @@ async function runRequest(
     const ownCookie = Object.keys(headers).some((k) => k.toLowerCase() === "cookie");
     if (login && !ownCookie) {
       headers["Cookie"] = await loginCookie(login, variables, controller.signal);
+    }
+
+    // Browser auth: send the cookies captured when the user signed in through a browser window.
+    const browserAuth = req.authType === "browser" ? parseBrowserAuth(authScope) : null;
+    if (req.authType === "browser" && !browserAuth) {
+      throw new Error("Browser session is not configured: set its sign-in URL in the authentication.");
+    }
+    const browserSite = browserAuth ? browserSiteUrl(browserAuth, variables) : null;
+    if (browserSite && !ownCookie) {
+      headers["Cookie"] = browserCookieHeader(req.authOwner, browserSite, url);
     }
 
     if (req.method === "WS") {
@@ -450,7 +473,15 @@ async function runRequest(
 
     const sendHttp = async (): Promise<ExecutionOutcome> => {
       const outcome = await sendOnce();
-      if (!login || ownCookie || !looksLoggedOut(outcome.statusCode, outcome.responseHeaders?.location)) return outcome;
+      if (ownCookie || !looksLoggedOut(outcome.statusCode, outcome.responseHeaders?.location)) return outcome;
+      if (browserSite) {
+        // The session may still be alive in the browser profile (single sign-on): renew it out of sight and try once more.
+        const expired = headers["Cookie"];
+        if (!(await refreshBrowserSession(req.authOwner, browserSite))) return outcome;
+        headers["Cookie"] = browserCookieHeader(req.authOwner, browserSite, url);
+        return headers["Cookie"] === expired ? outcome : sendOnce();
+      }
+      if (!login) return outcome;
       // The session expired or was never accepted: sign in again, once.
       headers["Cookie"] = await loginCookie(login, variables, controller.signal, true);
       return sendOnce();

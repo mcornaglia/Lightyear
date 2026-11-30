@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -74,6 +74,7 @@ import { MultipartBodyEditor } from "@/components/multipart-body-editor";
 import { VariableField } from "@/components/variable-field";
 import { PayloadInstanceDialog } from "@/components/payload-instance-dialog";
 import { editorRevision } from "@/lib/request-items";
+import { sessionHealth, type SessionHealth } from "@/lib/browserAuth";
 import { recordedCallAsCurl, type CurlShell } from "@/lib/history-curl";
 import { ENVIRONMENT_COLOR, effectiveProjectVariables, environmentStyle, parseProjectEnvironments } from "@/lib/projectVariables";
 import {
@@ -134,7 +135,7 @@ type EditorState = {
   headers: HeaderEntry[];
   body: string;
   bodyType: "none" | "json" | "text" | "form" | "multipart";
-  authType: "inherit" | "none" | "basic" | "bearer" | "entra" | "session";
+  authType: "inherit" | "none" | "basic" | "bearer" | "entra" | "session" | "browser";
   bearerToken: string;
   basicUsername: string;
   basicPassword: string;
@@ -219,6 +220,14 @@ function parseHeaders(raw: string): HeaderEntry[] {
   return [];
 }
 
+const SESSION_BADGE: Record<SessionHealth["level"], string> = {
+  ok: "bg-emerald-400",
+  session: "bg-sky-400",
+  soon: "bg-amber-400 animate-pulse",
+  expired: "bg-red-500",
+  signedOut: "bg-red-500",
+};
+
 export default function Workspace() {
   const utils = trpc.useUtils();
   const collectionsQuery = trpc.collections.list.useQuery();
@@ -226,6 +235,7 @@ export default function Workspace() {
   const instancesQuery = trpc.requestInstances.listAll.useQuery();
   const foldersQuery = trpc.folders.list.useQuery();
   const projectsQuery = trpc.projects.list.useQuery();
+  const browserSessionsQuery = trpc.browserAuth.overview.useQuery(undefined, { refetchInterval: 60_000 });
   const { isProjectZ } = useRuntime();
   // Hierarchy: local tree.json standalone, or Project Z shared tree when hosted.
   const treeQuery = trpc.tree.sync.useQuery(undefined, { retry: false });
@@ -265,6 +275,9 @@ export default function Workspace() {
       /* ignore */
     }
   }, [expandedNodes]);
+  // Ctrl/Shift+click selection in the tree: keys are "node:<id>", "request:<id>" and "instance:<id>".
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const pickAnchor = useRef<string | null>(null);
   const [responsesByTarget, setResponsesByTarget] = useState<
     Record<string, ResponseOutcome>
   >({});
@@ -525,6 +538,7 @@ export default function Workspace() {
     utils.runs.list.invalidate();
     utils.metrics.overview.invalidate();
     utils.metrics.forRequest.invalidate();
+    utils.browserAuth.overview.invalidate();
   };
 
   const createRequest = trpc.requests.create.useMutation({
@@ -872,6 +886,7 @@ export default function Workspace() {
     bodyType: string;
   }) => {
     const isDragging = dragItem?.kind === "request" && dragItem.id === req.id;
+    const isPicked = picked.size > 1 && picked.has(`request:${req.id}`);
     const requestIsRunning = runningTargets.has(executionTargetKey(req.id));
     const childInstances = instancesByRequest.get(req.id) ?? [];
     const openRenameRequest = () =>
@@ -892,14 +907,15 @@ export default function Workspace() {
             selectedId === req.id && selectedInstanceId == null
               ? "bg-zinc-800"
               : "hover:bg-zinc-900"
-          }`}
+          } ${isPicked ? "ring-1 ring-inset ring-violet-400/60 bg-violet-500/25" : ""}`}
           style={
             selectedId === req.id && selectedInstanceId == null && selectedEnvironment
               ? { backgroundColor: `${selectedEnvironment.color}2e`, boxShadow: `inset 2px 0 0 ${selectedEnvironment.color}` }
               : undefined
           }
           tabIndex={0}
-          onClick={() => {
+          onClick={(event) => {
+            if (pickRow(`request:${req.id}`, event)) return;
             setSelectedId(req.id);
             setSelectedInstanceId(null);
           }}
@@ -1014,8 +1030,9 @@ export default function Workspace() {
                   selectedInstanceId === instance.id
                     ? "bg-green-300/50 text-green-950"
                     : "text-green-100 hover:bg-green-300/15 hover:text-green-100"
-                }`}
-                onClick={() => {
+                } ${picked.size > 1 && picked.has(`instance:${instance.id}`) ? "ring-1 ring-inset ring-violet-400/70" : ""}`}
+                onClick={(event) => {
+                  if (pickRow(`instance:${instance.id}`, event)) return;
                   setSelectedId(req.id);
                   setSelectedInstanceId(instance.id);
                 }}
@@ -1111,6 +1128,45 @@ export default function Workspace() {
     onConfirm: () => void;
   }) => setConfirmDialog(opts);
 
+  // The browser session state of a level set to browser auth, for the badge on its key icon.
+  const browserSessionHealth = (owner: string): SessionHealth | null => {
+    const entry = browserSessionsQuery.data?.find((item) => item.owner === owner);
+    if (!entry) return null;
+    if (!entry.status) return { level: "signedOut", text: entry.error ?? "Not signed in." };
+    if (entry.status.authenticating) return { level: "soon", text: "Signing in…" };
+    return sessionHealth(entry.status, browserSessionsQuery.dataUpdatedAt);
+  };
+
+  // Tells when a browser session expires (or is about to), before a call runs into it.
+  const sessionLevels = useRef(new Map<string, SessionHealth["level"]>());
+  useEffect(() => {
+    for (const entry of browserSessionsQuery.data ?? []) {
+      if (!entry.status || entry.status.authenticating) continue;
+      const health = sessionHealth(entry.status, browserSessionsQuery.dataUpdatedAt);
+      const before = sessionLevels.current.get(entry.owner);
+      sessionLevels.current.set(entry.owner, health.level);
+      if (before === health.level) continue;
+      const toastId = `browser-session:${entry.owner}`;
+      if (health.level !== "expired" && health.level !== "soon") {
+        toast.dismiss(toastId);
+        continue;
+      }
+      const notify = health.level === "soon" ? toast.warning : toast.error;
+      notify(`${entry.name}: ${health.level === "soon" ? "session expires soon" : "session expired"}`, {
+        id: toastId,
+        description: health.text,
+        duration: health.level === "soon" ? 30_000 : Infinity,
+        action: {
+          label: "Authenticate",
+          onClick: () => {
+            setAuthDialogNonce((n) => n + 1);
+            setAuthDialog({ kind: entry.kind, id: entry.id, name: entry.name });
+          },
+        },
+      });
+    }
+  }, [browserSessionsQuery.data, browserSessionsQuery.dataUpdatedAt]);
+
   const openAuthDialog = (
     kind: "project" | "collection" | "folder",
     id: number,
@@ -1161,9 +1217,9 @@ export default function Workspace() {
     };
   };
 
-  // The variables the auth dialog's level resolves against, for {{variable}} suggestions.
-  const authDialogVariables = () => {
-    if (!authDialog) return [];
+  // The project the auth dialog's level belongs to: its variables and active environment apply.
+  const authDialogProject = () => {
+    if (!authDialog) return undefined;
     const collectionId =
       authDialog.kind === "collection"
         ? authDialog.id
@@ -1172,8 +1228,11 @@ export default function Workspace() {
       authDialog.kind === "project"
         ? authDialog.id
         : (collectionsQuery.data ?? []).find((c) => c.id === collectionId)?.projectId;
-    return effectiveProjectVariables(projectsData.find((p) => p.id === projectId));
+    return projectsData.find((p) => p.id === projectId);
   };
+
+  // The variables the auth dialog's level resolves against, for {{variable}} suggestions.
+  const authDialogVariables = () => (authDialog ? effectiveProjectVariables(authDialogProject()) : []);
 
   // --- Local Lightyear hierarchy -------------------------------------------
   // Structure (create, rename, move, delete) is stored in data/tree.json;
@@ -1241,6 +1300,118 @@ export default function Workspace() {
     });
 
   type DragItem = { kind: "request"; id: number } | { kind: "node"; id: string };
+
+  /** The tree rows in the order they are drawn, for Shift+click ranges. */
+  const visibleKeys = () => {
+    const keys: string[] = [];
+    const pushRequest = (req: { id: number }) => {
+      keys.push(`request:${req.id}`);
+      for (const instance of instancesByRequest.get(req.id) ?? []) keys.push(`instance:${instance.id}`);
+    };
+    const walk = (parentId: string | null) => {
+      for (const node of childNodes(parentId)) {
+        keys.push(`node:${node.id}`);
+        if (!expandedNodes.has(node.id)) continue;
+        walk(node.id);
+        (requestsByNode.get(node.id) ?? []).forEach(pushRequest);
+      }
+    };
+    walk(null);
+    unfiledRequests.forEach(pushRequest);
+    return keys;
+  };
+
+  /**
+   * Ctrl/Cmd+click toggles a row in the selection, Shift+click selects from the last clicked row to this one.
+   * Returns true when the click was a selection gesture (the row should not also be opened).
+   */
+  const pickRow = (key: string, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
+    const additive = event.ctrlKey || event.metaKey;
+    const anchor = pickAnchor.current;
+    if (event.shiftKey && anchor && anchor !== key) {
+      const order = visibleKeys();
+      const from = order.indexOf(anchor);
+      const to = order.indexOf(key);
+      if (from >= 0 && to >= 0) {
+        const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
+        setPicked((prev) => new Set(additive ? [...prev, ...range] : range));
+        return true;
+      }
+    }
+    if (additive || event.shiftKey) {
+      setPicked((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+      pickAnchor.current = key;
+      return true;
+    }
+    setPicked(new Set([key]));
+    pickAnchor.current = key;
+    return false;
+  };
+
+  const clearPicked = () => {
+    setPicked(new Set());
+    pickAnchor.current = null;
+  };
+
+  const deletePicked = () => {
+    const nodeIds = new Set<string>();
+    const requestIds = new Set<number>();
+    const instanceIds = new Set<number>();
+    for (const key of picked) {
+      const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+      if (kind === "node" && nodeById.has(id)) nodeIds.add(id);
+      else if (kind === "request") requestIds.add(Number(id));
+      else if (kind === "instance") instanceIds.add(Number(id));
+    }
+    // Whatever sits inside a deleted node or request goes with it: only delete the outermost selected items.
+    const topNodes = [...nodeIds].filter(
+      (id) => !pathOf(treeNodesList, id).some((n) => n.id !== id && nodeIds.has(n.id)),
+    );
+    const instanceRequest = new Map((instancesQuery.data ?? []).map((i) => [i.id, i.requestId]));
+    const ownInstances = [...instanceIds].filter((id) => !requestIds.has(instanceRequest.get(id) ?? -1));
+    const total = topNodes.length + requestIds.size + ownInstances.length;
+    if (total === 0) return;
+    const parts = [
+      topNodes.length && `${topNodes.length} ${topNodes.length === 1 ? "node" : "nodes"}`,
+      requestIds.size && `${requestIds.size} ${requestIds.size === 1 ? "request" : "requests"}`,
+      ownInstances.length && `${ownInstances.length} ${ownInstances.length === 1 ? "instance" : "instances"}`,
+    ].filter(Boolean);
+    openConfirm({
+      title: `Delete ${total} ${total === 1 ? "item" : "items"}`,
+      description: `Delete ${parts.join(", ")}${topNodes.length ? " and everything inside the nodes" : ""}? Requests that were inside a deleted node move to Unfiled requests unless they are selected too. Historical runs stay in Metrics.`,
+      confirmLabel: "Delete",
+      onConfirm: () => {
+        void (async () => {
+          let failed = 0;
+          const attempt = async (run: () => Promise<unknown>) => {
+            try {
+              await run();
+            } catch {
+              failed++;
+            }
+          };
+          for (const id of ownInstances) await attempt(() => utils.client.requestInstances.delete.mutate({ id }));
+          for (const id of requestIds) await attempt(() => utils.client.requests.delete.mutate({ id }));
+          // One at a time: each delete rewrites the shared tree file.
+          for (const id of topNodes) await attempt(() => treeApi("DELETE", `/nodes/${encodeURIComponent(id)}`));
+          if ((selectedId != null && requestIds.has(selectedId)) || (selectedInstanceId != null && instanceIds.has(selectedInstanceId))) {
+            setSelectedId(null);
+            setSelectedInstanceId(null);
+          }
+          clearPicked();
+          await utils.tree.sync.invalidate();
+          invalidateAll();
+          if (failed) toast.error(`${failed} of ${total} could not be deleted`);
+          else toast.success(`Deleted ${total} ${total === 1 ? "item" : "items"}`);
+        })();
+      },
+    });
+  };
 
   const canDropOn = (item: DragItem, target: TreeNode) => {
     if (item.kind === "request") return nodeTarget(target) != null;
@@ -1384,6 +1555,7 @@ export default function Workspace() {
     const shared = sharedByNode.get(node.id) ?? [];
     const open = expandedNodes.has(node.id);
     const drop = dropProps(node);
+    const isPicked = picked.size > 1 && picked.has(`node:${node.id}`);
     const target = nodeTarget(node);
     const projectRow = projectRowByNode.get(node.id);
     const collectionRow = collectionRowByNode.get(node.id);
@@ -1400,8 +1572,15 @@ export default function Workspace() {
         <div
           className={`group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-zinc-900 ${
             node.type === "project" ? "" : "cursor-grab active:cursor-grabbing"
-          } ${dragItem?.kind === "node" && dragItem.id === node.id ? "opacity-40" : ""}`}
+          } ${dragItem?.kind === "node" && dragItem.id === node.id ? "opacity-40" : ""} ${
+            isPicked ? "bg-violet-500/25 ring-1 ring-inset ring-violet-400/50" : ""
+          }`}
           title={NODE_TYPES[node.type].label}
+          onClick={(event) => {
+            // Buttons and menus inside the row do their own thing.
+            if ((event.target as HTMLElement).closest("button, a, input, [role='menuitem']")) return;
+            pickRow(`node:${node.id}`, event);
+          }}
           {...(node.type === "project" ? {} : dragProps({ kind: "node", id: node.id }))}
         >
           <button onClick={() => toggleNode(node.id)} className="text-zinc-500" aria-label={`Toggle ${node.name}`}>
@@ -1506,11 +1685,18 @@ export default function Workspace() {
           {(projectRow || collectionRow || folderRow) && (() => {
             const authType = (projectRow ?? collectionRow ?? folderRow)?.authType;
             const authSet = authType != null && authType !== "inherit" && authType !== "none";
+            const session =
+              authType === "browser"
+                ? browserSessionHealth(
+                    projectRow ? `project:${projectRow.id}` : collectionRow ? `collection:${collectionRow.id}` : `folder:${folderRow!.id}`,
+                  )
+                : null;
+            const label = authSet ? `Authentication: ${authType} (inherited by everything below)` : "Authentication (inherited by everything below)";
             return (
               <button
-                title={authSet ? `Authentication: ${authType} (inherited by everything below)` : "Authentication (inherited by everything below)"}
-                aria-label={authSet ? `Authentication set: ${authType}` : "Authentication"}
-                className={authSet ? "block text-violet-400 hover:text-violet-300" : actionClass}
+                title={session ? `${label}\n${session.text}` : label}
+                aria-label={authSet ? `Authentication set: ${authType}${session ? `. ${session.text}` : ""}` : "Authentication"}
+                className={authSet ? "relative block text-violet-400 hover:text-violet-300" : actionClass}
                 onClick={() =>
                   projectRow
                     ? openAuthDialog("project", projectRow.id, node.name)
@@ -1520,6 +1706,7 @@ export default function Workspace() {
                 }
               >
                 <KeyRound className="h-3.5 w-3.5" />
+                {session && <span className={`absolute -right-1 -top-1 h-2 w-2 rounded-full ring-1 ring-zinc-950 ${SESSION_BADGE[session.level]}`} />}
               </button>
             );
           })()}
@@ -2617,10 +2804,32 @@ export default function Workspace() {
               Show other apps' items
             </label>
           )}
+          {picked.size > 1 && (
+            <div className="flex items-center gap-2 border-b border-violet-900/60 bg-violet-950/40 px-3 py-1.5 text-xs text-violet-200">
+              <span className="flex-1">{picked.size} selected</span>
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs text-red-300 hover:text-red-200" onClick={deletePicked}>
+                <Trash2 className="mr-1 h-3 w-3" />
+                Delete
+              </Button>
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={clearPicked}>
+                Clear
+              </Button>
+            </div>
+          )}
           {/* Radix wraps content in a display:table div that grows to the widest row; block keeps rows (and their
               right-hand flag and actions) within the sidebar so names truncate. */}
           <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-            <div className="p-2">
+            <div
+              className="select-none p-2 outline-none"
+              tabIndex={-1}
+              onKeyDown={(event) => {
+                if (!event.currentTarget.contains(event.target as Node) || picked.size === 0) return;
+                if (event.key === "Delete") {
+                  event.preventDefault();
+                  deletePicked();
+                } else if (event.key === "Escape") clearPicked();
+              }}
+            >
               {treeQuery.isSuccess && treeNodesList.length === 0 && (
                 <div className="px-2 py-6 text-center text-sm text-zinc-500">
                   {isProjectZ ? (
@@ -3107,6 +3316,8 @@ export default function Workspace() {
         isProject={authDialog?.kind === "project"}
         initialValue={authDialogInitial()}
         variables={authDialogVariables()}
+        owner={authDialog ? { kind: authDialog.kind, id: authDialog.id } : null}
+        environmentName={authDialogProject()?.activeEnvironment ?? null}
         loading={
           setProjectAuth.isPending ||
           setCollectionAuth.isPending ||

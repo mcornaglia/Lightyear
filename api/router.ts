@@ -5,6 +5,7 @@ import {
   requestInstancesRouter,
   requestsRouter,
 } from "./collectionRouters";
+import { browserAuthRouter } from "./browserAuthRouter";
 import { projectsRouter } from "./projectsRouter";
 import { runsRouter } from "./runRouter";
 import { schedulesRouter } from "./scheduleRouter";
@@ -22,6 +23,7 @@ export const appRouter = createRouter({
     basePath: (process.env.LIGHTYEAR_BASE_PATH || "/").replace(/\/+$/, "") || "/",
   })),
   projects: projectsRouter,
+  browserAuth: browserAuthRouter,
   collections: collectionsRouter,
   folders: foldersRouter,
   requests: requestsRouter,

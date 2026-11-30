@@ -8,11 +8,13 @@ import { folderAncestors } from "./tree";
  * runner to turn into an Authorization header.
  */
 export type ResolvedAuth = {
-  authType: "none" | "basic" | "bearer" | "entra" | "session";
+  authType: "none" | "basic" | "bearer" | "entra" | "session" | "browser";
   bearerToken: string | null;
   basicUsername: string | null;
   basicPassword: string | null;
   authScope: string | null;
+  /** The level the auth comes from, e.g. "folder:7" (browser sessions are stored per level); null on the request itself. */
+  authOwner?: string | null;
 };
 
 const NO_AUTH: ResolvedAuth = {
@@ -31,7 +33,7 @@ type AuthCarrier = {
   authScope: string | null;
 };
 
-function concrete(entry: AuthCarrier): ResolvedAuth | null {
+function concrete(entry: AuthCarrier, owner: string | null = null): ResolvedAuth | null {
   if (entry.authType === "inherit") return null;
   return {
     authType: entry.authType as ResolvedAuth["authType"],
@@ -39,6 +41,7 @@ function concrete(entry: AuthCarrier): ResolvedAuth | null {
     basicUsername: entry.basicUsername,
     basicPassword: entry.basicPassword,
     authScope: entry.authScope,
+    authOwner: owner,
   };
 }
 
@@ -62,12 +65,12 @@ export async function resolveAuth(
       where: eq(folders.id, parent.folderId),
     });
     if (folder) {
-      const auth = concrete(folder);
+      const auth = concrete(folder, `folder:${folder.id}`);
       if (auth) return auth;
       // Folders nest in the shared tree: walk the enclosing folders/topics too.
       for (const nodeId of await folderAncestors(folder.nodeId)) {
         const outer = await db.query.folders.findFirst({ where: eq(folders.nodeId, nodeId) });
-        const outerAuth = outer && concrete(outer);
+        const outerAuth = outer && concrete(outer, `folder:${outer.id}`);
         if (outerAuth) return outerAuth;
       }
     }
@@ -78,14 +81,14 @@ export async function resolveAuth(
       where: eq(collections.id, parent.collectionId),
     });
     if (collection) {
-      const auth = concrete(collection);
+      const auth = concrete(collection, `collection:${collection.id}`);
       if (auth) return auth;
       if (collection.projectId != null) {
         const project = await db.query.projects.findFirst({
           where: eq(projects.id, collection.projectId),
         });
         if (project) {
-          const auth = concrete(project);
+          const auth = concrete(project, `project:${project.id}`);
           if (auth) return auth;
         }
       }

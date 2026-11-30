@@ -378,7 +378,7 @@ export const requestsRouter = createRouter({
         headers: z.string(), // JSON array of {key,value,enabled}
         body: z.string().nullable(),
         bodyType: z.enum(["none", "json", "text", "form", "multipart"]),
-        authType: z.enum(["inherit", "none", "basic", "bearer", "entra", "session"]),
+        authType: z.enum(["inherit", "none", "basic", "bearer", "entra", "session", "browser"]),
         bearerToken: z.string().nullable(),
         basicUsername: z.string().nullable(),
         basicPassword: z.string().nullable(),

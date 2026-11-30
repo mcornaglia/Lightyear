@@ -18,7 +18,7 @@ const sendInput = z.object({
   body: z.string().nullable(),
   bodyType: z.enum(["none", "json", "text", "form", "multipart"]),
   authType: z
-    .enum(["inherit", "none", "basic", "bearer", "entra", "session"])
+    .enum(["inherit", "none", "basic", "bearer", "entra", "session", "browser"])
     .default("inherit"),
   bearerToken: z.string().nullable().default(null),
   basicUsername: z.string().nullable().default(null),
