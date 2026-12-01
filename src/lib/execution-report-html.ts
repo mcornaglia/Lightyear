@@ -55,7 +55,7 @@ function waterfallTable(waterfall: Waterfall): string {
     waterfall.omitted > 0 ? `<p class="hint">${waterfall.omitted} calls have no timing information and are not plotted.</p>` : ""}<div class="scroll"><table class="wf"><thead><tr><th class="sticky">API</th><th class="num">Start (s)</th><th class="num">Duration (s)</th><th class="track-h">${axis}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-function section(report: Report, results: ReportResult[], runStartedAt: Date | string, heading: string, index: number): string {
+function section(report: Report, results: ReportResult[], runStartedAt: Date | string, heading: string, index: number, includeWaterfall: boolean): string {
   // A null origin makes offsets relative to the first call of the section.
   const absolute = buildExecutionWaterfall(results, runStartedAt);
   const relative = buildExecutionWaterfall(results, null);
@@ -66,20 +66,20 @@ function section(report: Report, results: ReportResult[], runStartedAt: Date | s
       + `<div class="pane p-rel"><p class="hint">How the calls performed inside this stage (0–${sec(relative.totalMs / 1000)} s from the stage's first call).</p>${waterfallTable(relative)}</div></div>`
     : `<p class="hint">0–${sec(absolute.totalMs / 1000)} s from run start.</p>${waterfallTable(absolute)}`;
   return `<section class="card" id="${id}">${heading ? `<h2>${esc(heading)}</h2>` : ""}${summaryCards(results, heading ? relative.totalMs : absolute.totalMs)}
-<h3>Statistics <small>seconds per execution; darker cells are slower</small></h3>${statsTable(report, !heading)}
-<h3>Waterfall</h3>${waterfalls}</section>`;
+<h3>Statistics <small>seconds per execution; darker cells are slower</small></h3>${statsTable(report, !heading)}${includeWaterfall ? `
+<h3>Waterfall</h3>${waterfalls}` : ""}</section>`;
 }
 
 /** One statistics table and one waterfall per stage (or for the whole run when it has no stages). */
-export function executionReportHtml(report: ReturnType<typeof buildExecutionReport>, runStartedAt: Date | string, results: ReportResult[], title: string): string {
+export function executionReportHtml(report: ReturnType<typeof buildExecutionReport>, runStartedAt: Date | string, results: ReportResult[], title: string, includeWaterfall = true): string {
   const stages = resultStages(results);
   const grouped = stages.length > 1;
   const content = grouped
     ? stages.map((stage, index) => {
         const own = stageResults(results, stage);
-        return section(buildExecutionReport(own, null), own, runStartedAt, stage, index);
+        return section(buildExecutionReport(own, null), own, runStartedAt, stage, index, includeWaterfall);
       }).join("")
-    : section(report, results, runStartedAt, "", 0);
+    : section(report, results, runStartedAt, "", 0, includeWaterfall);
   const nav = grouped ? `<nav>${stages.map((stage, index) => `<a href="#stage-${index}">${esc(stage)}</a>`).join("")}</nav>` : "";
   const legend = [["2xx", "16A34A"], ["4xx", "EA580C"], ["5xx / error", "DC2626"], ["Other", "64748B"]]
     .map(([label, color]) => `<span><i style="background:#${color}"></i>${label}</span>`).join("");

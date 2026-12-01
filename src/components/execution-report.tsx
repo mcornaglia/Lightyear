@@ -1,6 +1,7 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { buildExecutionReport, executionReportCsv, executionReportKpis, executionReportTotals, executionColumnTotal, executionStartedAt, formatExecutionDateTime } from "@/lib/execution-report";
 import type { ReportResult } from "@/lib/execution-report";
 import { toast } from "sonner";
@@ -10,6 +11,7 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
 }) {
   const report = useMemo(() => buildExecutionReport(results, rounds), [results, rounds]);
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [includeWaterfall, setIncludeWaterfall] = useState(true);
   const download = (blob: Blob, extension: string) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -21,13 +23,13 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
   const exportCsv = () => download(new Blob(["\uFEFF", executionReportCsv(report)], { type: "text/csv;charset=utf-8" }), "csv");
   const exportHtml = async () => {
     const { executionReportHtml } = await import("@/lib/execution-report-html");
-    download(new Blob([executionReportHtml(report, runStartedAt, results, `Execution ${runId}${stage ? ` · ${stage}` : ""} report`)], { type: "text/html;charset=utf-8" }), "html");
+    download(new Blob([executionReportHtml(report, runStartedAt, results, `Execution ${runId}${stage ? ` · ${stage}` : ""} report`, includeWaterfall)], { type: "text/html;charset=utf-8" }), "html");
   };
   const exportExcel = async () => {
     setExportingExcel(true);
     try {
       const { executionReportExcel } = await import("@/lib/execution-report-excel");
-      const buffer = await executionReportExcel(report, runStartedAt, results);
+      const buffer = await executionReportExcel(report, runStartedAt, results, includeWaterfall);
       download(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "xlsx");
     } catch {
       toast.error("Excel export failed. Please try again.");
@@ -45,7 +47,11 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
   return <div className="flex min-h-0 flex-1 flex-col gap-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-xs text-zinc-300">Times in seconds. Highlighted KPIs summarize each user/API across its executions.</p>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+      <label className="flex items-center gap-1.5 text-xs text-zinc-300" title="Applies to the Excel and HTML exports">
+        <Checkbox checked={includeWaterfall} onCheckedChange={(checked) => setIncludeWaterfall(checked === true)} />
+        Include waterfall
+      </label>
       <Button size="sm" variant="outline" onClick={exportCsv} disabled={!finished || report.rows.length === 0}>
         <Download className="mr-2 h-4 w-4" /> Export CSV
       </Button>

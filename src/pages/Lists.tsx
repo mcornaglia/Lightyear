@@ -43,6 +43,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
 import { ExecutionReport } from "@/components/execution-report";
 import { resultStages, stageResults } from "@/lib/execution-report";
 import { ExecutionWaterfall } from "@/components/execution-waterfall";
@@ -341,6 +342,23 @@ type SchemaApi = { key: number; name: string | null; method: string | null; isIn
 const oneByOne = (apis: SchemaApi[]): Stage[] =>
   apis.map((api) => ({ itemIds: [api.key], mode: "sequential", repeat: 1 }));
 
+/** True when the stages are just the APIs one after another with no customization, i.e. the list uses no stages. */
+const isStageless = (stages: Stage[], apis: SchemaApi[]) =>
+  stages.length === apis.length &&
+  stages.every((stage, i) =>
+    stage.itemIds.length === 1 && stage.itemIds[0] === apis[i].key && stage.mode === "sequential" && stage.repeat === 1 && !stage.name
+    && stage.users == null && stage.rounds == null && stage.testType == null && stage.rampDelayMs == null);
+
+function StagesToggle({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-xs text-zinc-300">
+      <Switch checked={checked} onCheckedChange={onChange} aria-label="Use stages" />
+      <span>Use stages</span>
+      <span className="text-zinc-500">Group APIs into ordered, repeatable stages with their own settings.</span>
+    </label>
+  );
+}
+
 function ApiChip({ api, onRemove }: { api: SchemaApi | undefined; onRemove?: () => void }) {
   return (
     <span className="inline-flex h-6 max-w-full items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-1.5 text-xs text-zinc-200">
@@ -481,6 +499,21 @@ function SchemaEditor({ apis, stages, onChange, run, onRunChange, full = false }
         onClick={() => onChange([...stages, { itemIds: [], mode: "sequential", repeat: 1 }])}>
         <Plus className="mr-1 h-3.5 w-3.5" /> Add stage
       </Button>
+    </div>
+  );
+}
+
+/** Stageless list: every user runs the APIs in order, using the run settings (mode, users, executions). */
+function StagelessEditor({ apis, run, onRunChange, full = false }: { apis: SchemaApi[]; run: RunSettings; onRunChange: (run: RunSettings) => void; full?: boolean }) {
+  return (
+    <div className={`flex flex-col gap-2 ${full ? "min-h-0 flex-1" : ""}`}>
+      <RunSettingsEditor run={run} onChange={onRunChange} />
+      <p className="text-xs text-zinc-500">Each user runs these {apis.length} API{apis.length === 1 ? "" : "s"} in order, once per execution.</p>
+      <ScrollArea className={full ? "min-h-0 flex-1" : "max-h-[16rem]"}>
+        <div className="flex flex-wrap gap-1.5 pr-2">
+          {apis.map((api) => <ApiChip key={api.key} api={api} />)}
+        </div>
+      </ScrollArea>
     </div>
   );
 }
@@ -642,12 +675,13 @@ function ListCard({
   const [schemaOpen, setSchemaOpen] = useState(false);
   const [draft, setDraft] = useState<Stage[]>([]);
   const [draftRun, setDraftRun] = useState<RunSettings>(DEFAULT_RUN);
+  const [draftStaged, setDraftStaged] = useState(false);
   const [full, setFull] = useState(false);
 
   const apis: SchemaApi[] = list.items.map((item) => ({ key: item.itemId, name: item.name, method: item.method, isInstance: item.isInstance, nodeId: nodeOf.get(item.requestId) }));
   const apisByKey = new Map(apis.map((api) => [api.key, api]));
   const stages = list.plan?.stages ?? oneByOne(apis);
-
+  const stageful = list.plan != null && !isStageless(list.plan.stages, apis);
   // Clamp the API box to two rows; "…" appears only when chips overflow.
   const chipsRef = useRef<HTMLDivElement>(null);
   const [overflowing, setOverflowing] = useState(false);
@@ -775,9 +809,10 @@ function ListCard({
   // Drop profiles that were deleted since the schema was saved.
   const runInput = runSettings && (!runSettings.virtualUserIds.length || virtualUsersQuery.data) && { ...runSettings, virtualUserIds: runSettings.virtualUserIds.filter((id) => virtualUsersQuery.data?.some((user) => user.id === id)) };
   const busy = activeRunId != null || run.isPending;
-  const multiStage = (list.plan?.stages.length ?? 0) > 1;
+  const multiStage = stageful && list.plan!.stages.length > 1;
   const openSchema = () => {
     setDraft(list.plan?.stages ?? oneByOne(apis));
+    setDraftStaged(stageful);
     setDraftRun(list.plan?.run ?? legacyRun(list.id));
     setSchemaOpen(true);
   };
@@ -791,7 +826,7 @@ function ListCard({
           <span className="min-w-0 truncate" title={list.name}>{list.name}</span>
           <span className="shrink-0 text-xs font-normal text-zinc-500">
             {list.items.length} API{list.items.length === 1 ? "" : "s"}
-            {list.plan && ` · ${list.plan.stages.length} stage${list.plan.stages.length === 1 ? "" : "s"}`}
+            {stageful && ` · ${list.plan!.stages.length} stage${list.plan!.stages.length === 1 ? "" : "s"}`}
           </span>
           {/* Stages carry their own settings, so a single summary would mislead. */}
           {!multiStage && (runSettings ? (
@@ -1022,12 +1057,15 @@ function ListCard({
             <DialogTitle className="flex-1">{list.name} · execution schema</DialogTitle>
             <FullPageButton full={full} onToggle={() => setFull(!full)} />
           </DialogHeader>
-          <SchemaEditor apis={apis} stages={draft} onChange={setDraft} run={draftRun} onRunChange={setDraftRun} full={full} />
+          <StagesToggle checked={draftStaged} onChange={(on) => { setDraftStaged(on); if (!on) setDraft(oneByOne(apis)); }} />
+          {draftStaged
+            ? <SchemaEditor apis={apis} stages={draft} onChange={setDraft} run={draftRun} onRunChange={setDraftRun} full={full} />
+            : <StagelessEditor apis={apis} run={draftRun} onRunChange={setDraftRun} full={full} />}
           <div className="flex justify-end gap-2">
             <Button variant="outline" className="border-zinc-800" onClick={() => setSchemaOpen(false)}>Cancel</Button>
-            <Button className="bg-violet-600 text-white hover:bg-violet-500" disabled={savePlan.isPending || busy || !cleanStages(draft)}
+            <Button className="bg-violet-600 text-white hover:bg-violet-500" disabled={savePlan.isPending || busy || !(draftStaged ? cleanStages(draft) : apis.length > 0)}
               onClick={() => {
-                const cleaned = cleanStages(draft);
+                const cleaned = draftStaged ? cleanStages(draft) : oneByOne(apis);
                 if (cleaned) savePlan.mutate({ id: list.id, plan: { stages: cleaned, run: draftRun } });
               }}>
               Save schema
@@ -1049,6 +1087,7 @@ export default function Lists() {
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [createStages, setCreateStages] = useState<Stage[] | null>(null);
+  const [createStaged, setCreateStaged] = useState(false);
   const [createRun, setCreateRun] = useState<RunSettings>(DEFAULT_RUN);
   const [createFull, setCreateFull] = useState(false);
   const [recapRunId, setRecapRunId] = useState<number | null>(null);
@@ -1077,6 +1116,7 @@ export default function Lists() {
       setName("");
       setSelected(new Set());
       setCreateStages(null);
+      setCreateStaged(false);
       setCreateRun(DEFAULT_RUN);
       toast.success("Execution list created");
     },
@@ -1191,6 +1231,8 @@ export default function Lists() {
                     onChange={(ids) => setSelected(new Set(ids))}
                   />
                 )}
+                <RunSettingsEditor run={createRun} onChange={setCreateRun} />
+                <StagesToggle checked={createStaged} onChange={setCreateStaged} />
               </>
             ) : (
               <SchemaEditor apis={pickedApis} stages={createStages} onChange={setCreateStages} run={createRun} onRunChange={setCreateRun} full={createFull} />
@@ -1203,13 +1245,21 @@ export default function Lists() {
               >
                 {createStages == null ? "Cancel" : "Back"}
               </Button>
-              {createStages == null ? (
+              {createStages == null && !createStaged ? (
+                <Button
+                  className="bg-violet-600 text-white hover:bg-violet-500"
+                  disabled={create.isPending || !name.trim() || selected.size === 0}
+                  onClick={() => create.mutate({ name: name.trim(), items: pickedItems, plan: { stages: oneByOne(pickedApis), run: createRun } })}
+                >
+                  Create list
+                </Button>
+              ) : createStages == null ? (
                 <Button
                   className="bg-violet-600 text-white hover:bg-violet-500"
                   disabled={selected.size === 0}
                   onClick={() => setCreateStages(oneByOne(pickedApis))}
                 >
-                  Next: execution schema
+                  Next: stages
                 </Button>
               ) : (
                 <Button

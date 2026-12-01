@@ -5,7 +5,7 @@ import type { ReportResult } from "./execution-report";
 import { buildExecutionWaterfall, waterfallColor } from "./execution-waterfall";
 
 /** Native XLSX export: keep timings numeric and names/errors as literal text. */
-export async function executionReportExcel(report: ReturnType<typeof buildExecutionReport>, runStartedAt?: Date | string, results?: ReportResult[]): Promise<ArrayBuffer> {
+export async function executionReportExcel(report: ReturnType<typeof buildExecutionReport>, runStartedAt?: Date | string, results?: ReportResult[], includeWaterfall = true): Promise<ArrayBuffer> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Lightyear";
   const sheet = workbook.addWorksheet("Execution report", {
@@ -76,12 +76,14 @@ export async function executionReportExcel(report: ReturnType<typeof buildExecut
   }
   // Ordinary row filters would split each timing/status pair apart.
   const allResults = results ?? report.rows.flatMap((row) => [...row.executions.values()]);
-  addWaterfallSheet(workbook, buildExecutionWaterfall(allResults, runStartedAt));
-  const stages = resultStages(allResults);
-  if (stages.length > 1) stages.forEach((stage, index) => {
-    const name = `WF ${index + 1} ${stage}`.replace(/[\\/?*[\]:]/g, " ").slice(0, 31);
-    addWaterfallSheet(workbook, buildExecutionWaterfall(stageResults(allResults, stage), null), name, `Relative waterfall for stage "${stage}" (from stage start)`);
-  });
+  if (includeWaterfall) {
+    addWaterfallSheet(workbook, buildExecutionWaterfall(allResults, runStartedAt));
+    const stages = resultStages(allResults);
+    if (stages.length > 1) stages.forEach((stage, index) => {
+      const name = `WF ${index + 1} ${stage}`.replace(/[\\/?*[\]:]/g, " ").slice(0, 31);
+      addWaterfallSheet(workbook, buildExecutionWaterfall(stageResults(allResults, stage), null), name, `Relative waterfall for stage "${stage}" (from stage start)`);
+    });
+  }
   const buffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(buffer).buffer;
 }
