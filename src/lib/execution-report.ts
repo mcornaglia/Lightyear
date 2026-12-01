@@ -104,6 +104,21 @@ export function executionReportTotals(rows: readonly { executions: ReadonlyMap<n
   ];
 }
 
+/** Within one Execution N column: where a latency falls between the fastest (0) and slowest (1) call; null when there is nothing to compare. */
+export function executionHeat(rows: readonly { executions: ReadonlyMap<number, ReportResult> }[], number: number) {
+  const latencies = rows.flatMap((row) => row.executions.get(number)?.latencyMs ?? []);
+  const min = Math.min(...latencies);
+  const max = Math.max(...latencies);
+  return (latencyMs: number): number | null => (latencies.length < 2 || max === min ? null : (latencyMs - min) / (max - min));
+}
+
+/** Heat 0..1 as an RRGGBB color: pale yellow for the fastest, strong red for the slowest. */
+export function heatColor(level: number): string {
+  const from = [254, 243, 199];
+  const to = [220, 38, 38];
+  return from.map((channel, i) => Math.round(channel + (to[i] - channel) * level).toString(16).padStart(2, "0")).join("");
+}
+
 /** Recorded start, or completion minus duration for older results. */
 export function executionStartedAt(result: ReportResult): Date | null {
   if (result.startedAt != null) return new Date(result.startedAt);

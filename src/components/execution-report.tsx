@@ -2,7 +2,7 @@ import { useMemo, useState, type MouseEvent } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { buildExecutionReport, executionReportCsv, executionReportKpis, executionReportTotals, executionColumnTotal, executionStartedAt, formatExecutionDateTime } from "@/lib/execution-report";
+import { buildExecutionReport, executionHeat, executionReportCsv, executionReportKpis, executionReportTotals, executionColumnTotal, executionStartedAt, formatExecutionDateTime, heatColor } from "@/lib/execution-report";
 import type { ReportResult } from "@/lib/execution-report";
 import { toast } from "sonner";
 
@@ -10,6 +10,7 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
   runId: number; results: ReportResult[]; rounds: number | null; finished: boolean; runStartedAt: Date | string; stage?: string;
 }) {
   const report = useMemo(() => buildExecutionReport(results, rounds), [results, rounds]);
+  const heat = useMemo(() => report.columns.map((number) => executionHeat(report.rows, number)), [report]);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [includeWaterfall, setIncludeWaterfall] = useState(true);
   const hasStages = report.rows.some((row) => row.stage);
@@ -74,7 +75,9 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
           {hasStages && <th scope="col" className="px-3 py-3">Stage</th>}
           <th scope="col" className="px-3 py-3">API</th>
           {report.columns.map((number) => <th scope="col" key={number} className="whitespace-nowrap px-3 py-3 text-right">Execution {number} (s)</th>)}
+          {report.columns.map((number) => <th scope="col" key={`status-${number}`} className="whitespace-nowrap px-3 py-3">Status {number}</th>)}
           {["Total Time", "Min", "Avg", "Max"].map((label) => <th scope="col" key={label} className="whitespace-nowrap bg-sky-100 px-3 py-3 text-right text-sky-950 dark:bg-sky-950 dark:text-sky-100">{label} (s)</th>)}
+          {report.columns.map((number) => <th scope="col" key={`started-${number}`} className="whitespace-nowrap px-3 py-3">Started {number}</th>)}
         </tr></thead>
         <tbody>{report.rows.map((row) => <tr key={row.key} className="divide-x divide-zinc-800 border-t border-zinc-800 hover:bg-zinc-800/50">
           <th scope="row" className="whitespace-nowrap px-3 py-3 font-medium text-zinc-200">
@@ -83,17 +86,26 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
           </th>
           {hasStages && <td className="whitespace-nowrap px-3 py-3 text-zinc-300">{row.stage || "—"}</td>}
           <td className="min-w-40 px-3 py-3 text-zinc-200"><span className="mr-2 text-zinc-400">{row.method}</span>{row.api}</td>
+          {report.columns.map((number, index) => {
+            const result = row.executions.get(number);
+            const level = result ? heat[index](result.latencyMs) : null;
+            return <td key={number} className="whitespace-nowrap px-3 py-3 text-right" style={level == null ? undefined : { backgroundColor: `#${heatColor(level)}`, color: "#18181b" }}>
+              {result ? <span className="font-mono">{(result.latencyMs / 1000).toFixed(3)}</span> : <span className="text-zinc-400">{finished ? "Not recorded" : "Pending"}</span>}
+            </td>;
+          })}
           {report.columns.map((number) => {
             const result = row.executions.get(number);
             const failed = result != null && (result.error != null || result.statusCode == null || result.statusCode >= 400);
-            const started = result && executionStartedAt(result);
-            return <td key={number} className="whitespace-nowrap px-3 py-3 text-right" title={result?.error ?? undefined}>
-              {result ? <><span className="font-mono text-zinc-200">{(result.latencyMs / 1000).toFixed(3)}</span>
-                <span className={`mt-1 block text-[11px] ${failed ? "text-red-300" : "text-emerald-700 dark:text-emerald-300"}`}>{result.statusCode ?? "Error"}{result.error && result.statusCode != null ? " · Error" : ""}</span>
-                {started && <span className="mt-1 block text-[10px] text-zinc-400">{formatExecutionDateTime(started)}</span>}</> : <span className="text-zinc-400">{finished ? "Not recorded" : "Pending"}</span>}
+            return <td key={`status-${number}`} className={`whitespace-nowrap px-3 py-3 ${failed ? "text-red-300" : "text-emerald-700 dark:text-emerald-300"}`} title={result?.error ?? undefined}>
+              {result ? `${result.statusCode ?? "Error"}${result.error && result.statusCode != null ? " · Error" : ""}` : ""}
             </td>;
           })}
           {executionReportKpis(row).map(({ label, seconds }) => <td key={label} className="whitespace-nowrap bg-sky-100 px-3 py-3 text-right font-mono font-semibold text-sky-950 dark:bg-sky-950 dark:text-sky-100">{seconds == null ? "—" : seconds.toFixed(3)}</td>)}
+          {report.columns.map((number) => {
+            const result = row.executions.get(number);
+            const started = result && executionStartedAt(result);
+            return <td key={`started-${number}`} className="whitespace-nowrap px-3 py-3 text-xs text-zinc-400">{started ? formatExecutionDateTime(started) : ""}</td>;
+          })}
         </tr>)}</tbody>
         <tfoot className="sticky bottom-0 bg-zinc-950"><tr className="divide-x divide-zinc-800 border-t-2 border-zinc-700">
           <th scope="row" colSpan={hasStages ? 3 : 2} className="whitespace-nowrap px-3 py-3 font-semibold text-zinc-200">All users &amp; APIs</th>
@@ -101,7 +113,9 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
             const seconds = executionColumnTotal(report.rows, number);
             return <td key={number} className="whitespace-nowrap px-3 py-3 text-right font-mono font-semibold text-zinc-200">{seconds == null ? "—" : seconds.toFixed(3)}</td>;
           })}
+          {report.columns.map((number) => <td key={`status-${number}`} />)}
           {executionReportTotals(report.rows).map(({ label, seconds }) => <td key={label} className="whitespace-nowrap bg-sky-200 px-3 py-3 text-right font-mono font-bold text-sky-950 dark:bg-sky-900 dark:text-sky-50">{seconds == null ? "—" : seconds.toFixed(3)}</td>)}
+          {report.columns.map((number) => <td key={`started-${number}`} />)}
         </tr></tfoot>
       </table>
     </div>}

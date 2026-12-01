@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildExecutionReport, executionReportCsv, executionReportKpis, executionReportTotals, executionColumnTotal } from "@/lib/execution-report";
+import { buildExecutionReport, executionReportCsv, executionReportKpis, executionReportTotals, executionColumnTotal, heatColor } from "@/lib/execution-report";
 import type { ReportResult } from "@/lib/execution-report";
 import ExcelJS from "exceljs";
 import { executionReportExcel } from "@/lib/execution-report-excel";
@@ -40,7 +40,7 @@ describe("execution report", () => {
     expect(buildExecutionReport([result({ userIndex: null, executionNumber: null })], null).rows).toEqual([]);
   });
 
-  it("exports two-row XLSX entries with timings and statuses in shared execution columns", async () => {
+  it("exports one XLSX row per API: times, then statuses, then KPIs, then start times", async () => {
     const report = buildExecutionReport([
       result({ requestName: '=API,"A"', latencyMs: 0 }),
       result({ requestName: '=API,"A"', executionNumber: 2, latencyMs: 1234, statusCode: null, error: "timeout" }),
@@ -50,47 +50,52 @@ describe("execution report", () => {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer);
     const sheet = workbook.getWorksheet("Execution report")!;
-    expect(sheet.rowCount).toBe(7);
-    expect(sheet.columnCount).toBe(12);
+    expect(sheet.rowCount).toBe(3);
+    expect(sheet.columnCount).toBe(15);
     expect(sheet.getCell("A1").value).toBe("Profile");
     expect(sheet.getCell("B1").value).toBe("Stage");
     expect(sheet.getCell("A2").value).toBe("Alice");
-    expect(sheet.getCell("A3").isMerged).toBe(true);
-    expect(sheet.getCell("A3").master.address).toBe("A2");
+    expect(sheet.getCell("A2").isMerged).toBe(false);
     expect(sheet.getCell("C2").value).toBe('=API,"A"');
-    expect(sheet.getCell("C3").master.address).toBe("C2");
-    expect(sheet.getCell("E3").master.address).toBe("E2");
-    expect(sheet.getCell("G1").value).toBe("Execution 1");
-    expect(sheet.getCell("H1").value).toBe("Execution 2");
-    expect(sheet.getCell("F2").value).toBe("Time (seconds)");
-    expect(sheet.getCell("F3").value).toBe("Status");
-    expect(sheet.getCell("G2").value).toBe(0);
-    expect(sheet.getCell("G3").value).toBe(200);
-    expect(sheet.getCell("G3").numFmt).not.toBe("0.000");
-    expect(sheet.getCell("H2").value).toBe(1.234);
-    expect(sheet.getCell("H2").numFmt).toBe("0.000");
-    expect(sheet.getCell("H3").value).toBe("Error");
-    expect(sheet.getCell("H3").note).toBe("timeout");
-    expect(sheet.getCell("F4").value).toBe("Started at");
-    expect(sheet.getCell("A4").master.address).toBe("A2");
-    expect(sheet.getCell("A5").value).toBe("Bob");
-    expect(sheet.getCell("A6").master.address).toBe("A5");
-    expect(sheet.getCell("H5").value).toBeNull();
-    expect(sheet.getCell("H6").value).toBeNull();
-    expect(sheet.views[0]).toMatchObject({ state: "frozen", xSplit: 6, ySplit: 1 });
-    expect(sheet.autoFilter).toBeUndefined();
-    expect(sheet.getCell("I1").value).toBe("Total Time (seconds)");
-    expect(sheet.getCell("I2").value).toBe(1.234);
-    expect(sheet.getCell("J2").value).toBe(0);
-    expect(sheet.getCell("K2").value).toBe(0.617);
-    expect(sheet.getCell("L2").value).toBe(1.234);
-    expect(sheet.getCell("I3").master.address).toBe("I2");
-    expect(sheet.getCell("I5").value).toBe(1.234);
-    expect(sheet.getCell("J5").value).toBe(1.234);
-    expect(sheet.getCell("K5").value).toBe(1.234);
-    expect(sheet.getCell("L5").value).toBe(1.234);
-    expect(sheet.getCell("I2").numFmt).toBe("0.000");
-    expect(sheet.getCell("I2").fill).toMatchObject({ fgColor: { argb: "FFDCE6F1" } });
+    expect(sheet.getCell("F1").value).toBe("Execution 1 (seconds)");
+    expect(sheet.getCell("G1").value).toBe("Execution 2 (seconds)");
+    expect(sheet.getCell("H1").value).toBe("Execution 1 status");
+    expect(sheet.getCell("F2").value).toBe(0);
+    expect(sheet.getCell("G2").value).toBe(1.234);
+    expect(sheet.getCell("G2").numFmt).toBe("0.000");
+    expect(sheet.getCell("H2").value).toBe(200);
+    expect(sheet.getCell("H2").numFmt).not.toBe("0.000");
+    expect(sheet.getCell("I2").value).toBe("Error");
+    expect(sheet.getCell("I2").note).toBe("timeout");
+    expect(sheet.getCell("A3").value).toBe("Bob");
+    expect(sheet.getCell("G3").value).toBeNull();
+    expect(sheet.getCell("I3").value).toBeNull();
+    expect(sheet.views[0]).toMatchObject({ state: "frozen", xSplit: 5, ySplit: 1 });
+    expect(sheet.autoFilter).toBeDefined();
+    expect(sheet.getCell("J1").value).toBe("Total Time (seconds)");
+    expect(sheet.getCell("J2").value).toBe(1.234);
+    expect(sheet.getCell("K2").value).toBe(0);
+    expect(sheet.getCell("L2").value).toBe(0.617);
+    expect(sheet.getCell("M2").value).toBe(1.234);
+    for (const column of ["J", "K", "L", "M"]) expect(sheet.getCell(`${column}3`).value).toBe(1.234);
+    expect(sheet.getCell("J2").numFmt).toBe("0.000");
+    expect(sheet.getCell("J2").fill).toMatchObject({ fgColor: { argb: "FFDCE6F1" } });
+    expect(sheet.getCell("N1").value).toBe("Execution 1 started at");
+  });
+
+  it("shades each Excel time column from its fastest to its slowest call", async () => {
+    const report = buildExecutionReport([
+      result({ latencyMs: 1000 }), result({ userIndex: 2, latencyMs: 3000 }), result({ userIndex: 3, latencyMs: 2000 }),
+      result({ executionNumber: 2, latencyMs: 500 }),
+    ], 2);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await executionReportExcel(report));
+    const sheet = workbook.getWorksheet("Execution report")!;
+    expect(sheet.getCell("F2").fill).toMatchObject({ fgColor: { argb: `FF${heatColor(0).toUpperCase()}` } });
+    expect(sheet.getCell("F3").fill).toMatchObject({ fgColor: { argb: `FF${heatColor(1).toUpperCase()}` } });
+    expect(sheet.getCell("F4").fill).not.toMatchObject({ fgColor: { argb: `FF${heatColor(0).toUpperCase()}` } });
+    // A column with a single call has nothing to compare against.
+    expect(sheet.getCell("G2").fill).not.toMatchObject({ pattern: "solid" });
   });
 
   it("colors Excel status backgrounds by HTTP range without coloring timing or missing cells", async () => {
@@ -113,16 +118,16 @@ describe("execution report", () => {
     await workbook.xlsx.load(await executionReportExcel(report));
     const sheet = workbook.getWorksheet("Execution report")!;
     cases.forEach((entry, index) => {
-      const fill = sheet.getRow(3).getCell(index + 7).fill;
+      const fill = sheet.getRow(2).getCell(index + 18).fill;
       if (entry.color) {
         expect(fill).toMatchObject({ type: "pattern", pattern: "solid", fgColor: { argb: entry.color } });
       } else {
         expect(fill).not.toMatchObject({ pattern: "solid" });
       }
-      expect(sheet.getRow(2).getCell(index + 7).fill).not.toMatchObject({ pattern: "solid" });
-      expect(sheet.getRow(3).getCell(index + 7).value).toBe(entry.status ?? "Error");
+      expect(sheet.getRow(2).getCell(index + 6).fill).not.toMatchObject({ pattern: "solid" });
+      expect(sheet.getRow(2).getCell(index + 18).value).toBe(entry.status ?? "Error");
     });
-    expect(sheet.getRow(3).getCell(cases.length + 7).fill).not.toMatchObject({ pattern: "solid" });
+    expect(sheet.getRow(2).getCell(cases.length + 18).fill).not.toMatchObject({ pattern: "solid" });
   });
 
   it("calculates KPIs independently per user/API, including zeros and failures but excluding missing calls", () => {

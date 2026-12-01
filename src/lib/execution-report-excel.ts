@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { buildExecutionReport } from "./execution-report";
-import { executionReportKpis, executionStartedAt, formatExecutionDateTime, resultStages, stageResults } from "./execution-report";
+import { executionHeat, executionReportKpis, executionStartedAt, formatExecutionDateTime, heatColor, resultStages, stageResults } from "./execution-report";
 import type { ReportResult } from "./execution-report";
 import { buildExecutionWaterfall, waterfallColor } from "./execution-waterfall";
 
@@ -9,40 +9,49 @@ export async function executionReportExcel(report: ReturnType<typeof buildExecut
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Lightyear";
   const sheet = workbook.addWorksheet("Execution report", {
-    views: [{ state: "frozen", xSplit: 6, ySplit: 1 }],
+    views: [{ state: "frozen", xSplit: 5, ySplit: 1 }],
   });
+  // One line per API: times, then statuses, then the KPIs, then when each call started.
+  const count = report.columns.length;
+  const statusAt = 6 + count;
+  const kpiAt = 6 + 2 * count;
+  const startedAt = 10 + 2 * count;
   sheet.columns = [
     { header: "Profile", width: 24 }, { header: "Stage", width: 20 },
     { header: "API", width: 36 }, { header: "Method", width: 12 }, { header: "URL", width: 50 },
-    { header: "Result", width: 20 },
-    ...report.columns.map((number) => ({ header: `Execution ${number}`, width: 20 })),
-    ...["Total Time", "Min", "Avg", "Max"].map((label) => ({ header: `${label} (seconds)`, width: 22 })),
+    ...report.columns.map((number) => ({ header: `Execution ${number} (seconds)`, width: 16 })),
+    ...report.columns.map((number) => ({ header: `Execution ${number} status`, width: 14 })),
+    ...["Total Time", "Min", "Avg", "Max"].map((label) => ({ header: `${label} (seconds)`, width: 18 })),
+    ...report.columns.map((number) => ({ header: `Execution ${number} started at`, width: 24 })),
   ];
+  const heat = report.columns.map((number) => executionHeat(report.rows, number));
+  const fill = (argb: string) => ({ type: "pattern" as const, pattern: "solid" as const, fgColor: { argb } });
   for (const row of report.rows) {
-    const timingRow = sheet.addRow([row.userName, row.stage, row.api, row.method, row.url, "Time (seconds)",
+    const line = sheet.addRow([row.userName, row.stage, row.api, row.method, row.url,
       ...report.columns.map((number) => {
         const result = row.executions.get(number);
         return result ? result.latencyMs / 1000 : null;
-      }), ...executionReportKpis(row).map(({ seconds }) => seconds)]);
-    const statusRow = sheet.addRow([null, null, null, null, null, "Status",
+      }),
       ...report.columns.map((number) => {
         const result = row.executions.get(number);
         return result ? result.statusCode ?? "Error" : null;
-      })]);
-    const startedRow = sheet.addRow([null, null, null, null, null, "Started at",
+      }),
+      ...executionReportKpis(row).map(({ seconds }) => seconds),
       ...report.columns.map((number) => {
         const result = row.executions.get(number);
         const started = result && executionStartedAt(result);
         return started ? formatExecutionDateTime(started) : null;
       })]);
-    for (let column = 1; column <= 5; column++) {
-      sheet.mergeCells(timingRow.number, column, startedRow.number, column);
-      timingRow.getCell(column).alignment = { vertical: "middle", wrapText: true };
-    }
     report.columns.forEach((number, index) => {
-      timingRow.getCell(index + 7).numFmt = "0.000";
       const result = row.executions.get(number);
-      const statusCell = statusRow.getCell(index + 7);
+      const timeCell = line.getCell(6 + index);
+      timeCell.numFmt = "0.000";
+      const level = result ? heat[index](result.latencyMs) : null;
+      if (level != null) {
+        timeCell.fill = fill(`FF${heatColor(level).toUpperCase()}`);
+        timeCell.font = { color: { argb: "FF18181B" } };
+      }
+      const statusCell = line.getCell(statusAt + index);
       const status = result?.statusCode;
       const background = status != null
         ? status >= 200 && status < 300 ? "FFC6EFCE"
@@ -50,31 +59,26 @@ export async function executionReportExcel(report: ReturnType<typeof buildExecut
           : status >= 500 && status < 600 ? "FFFFC7CE"
           : null
         : null;
-      if (background) {
-        statusCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: background } };
-      }
-      // Preserve failure details without adding another row or column.
+      if (background) statusCell.fill = fill(background);
+      // Preserve failure details without adding another column.
       if (result?.error) statusCell.note = result.error;
     });
-    executionReportKpis(row).forEach((_, index) => {
-      const column = 7 + report.columns.length + index;
-      sheet.mergeCells(timingRow.number, column, startedRow.number, column);
-      const cell = timingRow.getCell(column);
+    for (let index = 0; index < 4; index++) {
+      const cell = line.getCell(kpiAt + index);
       cell.numFmt = "0.000";
-      cell.alignment = { vertical: "middle", horizontal: "right" };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F1" } };
+      cell.alignment = { horizontal: "right" };
+      cell.fill = fill("FFDCE6F1");
       cell.font = { bold: true, color: { argb: "FF17365D" } };
-    });
+    }
   }
   const header = sheet.getRow(1);
   header.font = { bold: true, color: { argb: "FFFFFFFF" } };
-  header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF312E81" } };
+  header.fill = fill("FF312E81");
   header.alignment = { vertical: "middle" };
   header.height = 28;
-  for (let column = 7 + report.columns.length; column <= sheet.columnCount; column++) {
-    header.getCell(column).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF17365D" } };
-  }
-  // Ordinary row filters would split each timing/status pair apart.
+  for (let column = kpiAt; column < kpiAt + 4; column++) header.getCell(column).fill = fill("FF17365D");
+  // Each API is a single row, so row filters are safe.
+  if (report.rows.length > 0) sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1 + report.rows.length, column: startedAt + count - 1 } };
   const allResults = results ?? report.rows.flatMap((row) => [...row.executions.values()]);
   if (includeWaterfall) {
     addWaterfallSheet(workbook, buildExecutionWaterfall(allResults, runStartedAt));

@@ -1,4 +1,4 @@
-import { buildExecutionReport, executionColumnTotal, executionReportKpis, executionReportTotals, executionStartedAt, formatExecutionDateTime, resultStages, stageResults, type ReportResult } from "./execution-report";
+import { buildExecutionReport, executionColumnTotal, executionHeat, executionReportKpis, executionReportTotals, executionStartedAt, formatExecutionDateTime, heatColor, resultStages, stageResults, type ReportResult } from "./execution-report";
 import { buildExecutionWaterfall, waterfallColor } from "./execution-waterfall";
 
 export const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (c) =>
@@ -26,21 +26,33 @@ function summaryCards(results: ReportResult[], spanMs: number): string {
 
 function statsTable(report: Report, showStage: boolean): string {
   if (!report.rows.length) return '<p class="empty">No attributed results.</p>';
-  let maxMs = 1;
-  for (const row of report.rows) for (const r of row.executions.values()) maxMs = Math.max(maxMs, r.latencyMs);
-  const head = `<tr><th class="sticky">API</th>${report.columns.map((n) => `<th class="num">Exec ${n}</th>`).join("")}${
-    ["Total", "Min", "Avg", "Max"].map((label) => `<th class="num kh">${label}</th>`).join("")}</tr>`;
+  const heat = report.columns.map((n) => executionHeat(report.rows, n));
+  const head = `<tr><th class="sticky">API</th>${report.columns.map((n) => `<th class="num">Exec ${n} (s)</th>`).join("")}${
+    report.columns.map((n) => `<th>Status ${n}</th>`).join("")}${
+    ["Total", "Min", "Avg", "Max"].map((label) => `<th class="num kh">${label}</th>`).join("")}${
+    report.columns.map((n) => `<th>Started ${n}</th>`).join("")}</tr>`;
   const body = report.rows.map((row) => `<tr><th scope="row" class="sticky" title="${esc(row.url)}"><span class="api">${esc(row.api)}</span><span class="badge">${esc(row.method)}</span><small>${esc(row.userName)}${showStage && row.stage ? ` · ${esc(row.stage)}` : ""}</small></th>${
-    report.columns.map((n) => {
+    report.columns.map((n, index) => {
       const r = row.executions.get(n);
       if (!r) return '<td class="num"></td>';
+      const level = heat[index](r.latencyMs);
+      return `<td class="num"${level == null ? "" : ` style="background:#${heatColor(level)};color:#18181b"`}>${sec(r.latencyMs / 1000)}</td>`;
+    }).join("")}${
+    report.columns.map((n) => {
+      const r = row.executions.get(n);
+      if (!r) return "<td></td>";
       const status = r.statusCode == null ? "Error" : String(r.statusCode);
-      const started = executionStartedAt(r);
-      return `<td class="num hm${isFailure(r) ? " fail" : ""}" style="--h:${(r.latencyMs / maxMs).toFixed(3)}" title="${esc(status + (r.error ? ` · ${r.error}` : ""))}"><span class="dot" style="background:#${waterfallColor(r.statusCode)}"></span>${sec(r.latencyMs / 1000)}${
-        isFailure(r) ? `<small class="st">${esc(status)}</small>` : ""}${started ? `<small>${esc(formatExecutionDateTime(started))}</small>` : ""}</td>`;
-    }).join("")}${executionReportKpis(row).map((k) => `<td class="num kpi">${sec(k.seconds)}</td>`).join("")}</tr>`).join("");
+      return `<td${isFailure(r) ? ' class="fail"' : ""} title="${esc(r.error ?? "")}"><span class="dot" style="background:#${waterfallColor(r.statusCode)}"></span>${esc(status)}</td>`;
+    }).join("")}${executionReportKpis(row).map((k) => `<td class="num kpi">${sec(k.seconds)}</td>`).join("")}${
+    report.columns.map((n) => {
+      const r = row.executions.get(n);
+      const started = r && executionStartedAt(r);
+      return `<td>${started ? esc(formatExecutionDateTime(started)) : ""}</td>`;
+    }).join("")}</tr>`).join("");
   const foot = `<tr><th class="sticky">Total</th>${report.columns.map((n) => `<th class="num">${sec(executionColumnTotal(report.rows, n))}</th>`).join("")}${
-    executionReportTotals(report.rows).map((k) => `<th class="num">${sec(k.seconds)}</th>`).join("")}</tr>`;
+    report.columns.map(() => "<th></th>").join("")}${
+    executionReportTotals(report.rows).map((k) => `<th class="num">${sec(k.seconds)}</th>`).join("")}${
+    report.columns.map(() => "<th></th>").join("")}</tr>`;
   return `<div class="scroll"><table><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>`;
 }
 
@@ -116,7 +128,7 @@ thead th,tfoot th{background:var(--head);font-weight:600}thead th{position:stick
 .num{text-align:right}.kh{color:var(--accent)}td.kpi{font-weight:600;background:color-mix(in srgb,var(--ok) 8%,transparent)}
 .api{font-weight:600;margin-right:6px}.badge{display:inline-block;padding:0 6px;border-radius:4px;background:var(--head);border:1px solid var(--line);color:var(--muted);font-size:11px;font-weight:600}
 th small,td small{display:block;color:var(--muted);font-size:11px;font-weight:400}td small.st{color:var(--bad);font-weight:600}
-.hm{background-color:color-mix(in srgb,var(--accent) calc(var(--h)*35%),transparent)}.hm.fail{color:var(--bad);font-weight:600}
+td.fail{color:var(--bad);font-weight:600}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
 .wf td.num{width:1%}.track-h{width:100%;min-width:420px;padding:0 24px 0 10px}
 .axis{position:relative;height:18px;font-size:11px;font-weight:400;color:var(--muted)}.axis span{position:absolute;top:0;transform:translateX(-50%)}.axis span:first-child{transform:none}.axis span:last-child{transform:translateX(-100%)}
