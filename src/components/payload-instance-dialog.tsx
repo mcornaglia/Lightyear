@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Braces } from "lucide-react";
+import { ChevronDown, ChevronRight, Braces, Shuffle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -94,6 +95,31 @@ function selectionCounters(value: JsonValue): string[] {
   });
 }
 
+const MAX_PERMUTATIONS = 200;
+type PermuteTarget = { label: string; path: string[]; isArray: boolean; entries: { key: string; value: JsonValue }[] };
+
+/** Arrays and objects with several entries; each one can be split into one instance per entry. */
+function permuteTargets(value: JsonValue, path: string[], isRoot = false): PermuteTarget[] {
+  if (Array.isArray(value)) {
+    return value.length > 1 && value.length <= MAX_PERMUTATIONS
+      ? [{ label: path.join("."), path, isArray: true, entries: value.map((entry, index) => ({ key: String(index), value: entry })) }]
+      : [];
+  }
+  if (!isObject(value) || (!isRoot && isDescriptiveObject(value))) return [];
+  const entries = Object.entries(value);
+  const own: PermuteTarget[] = entries.length > 1 && entries.length <= MAX_PERMUTATIONS
+    ? [{ label: path.length ? path.join(".") : "payload", path, isArray: false, entries: entries.map(([key, entry]) => ({ key, value: entry })) }]
+    : [];
+  return [...own, ...entries.flatMap(([key, entry]) => permuteTargets(entry, [...path, key]))];
+}
+
+function replaceAt(value: JsonValue, path: string[], replacement: JsonValue): JsonValue {
+  if (!path.length) return replacement;
+  const [head, ...rest] = path;
+  if (isObject(value)) return { ...value, [head]: replaceAt(value[head], rest, replacement) };
+  return value;
+}
+
 function JsonNode({ value, path, label, selected, onToggle, root = false }: { value: JsonValue; path: string[]; label: string; selected: Set<string>; onToggle: (paths: string[], checked: boolean) => void; root?: boolean }) {
   const [expanded, setExpanded] = useState(true);
   const leaves = useMemo(() => selectionPaths(value, path, root), [value, path, root]);
@@ -116,7 +142,9 @@ function JsonNode({ value, path, label, selected, onToggle, root = false }: { va
   </div>;
 }
 
-export function PayloadInstanceDialog({ open, request, creating, onOpenChange, onCreate }: { open: boolean; request: { id: number; name: string; body: string | null; bodyType: string }; creating: boolean; onOpenChange: (open: boolean) => void; onCreate: (body: string, name: string, selectionSummary: string) => void }) {
+type NewInstance = { name: string; body: string; selectionSummary: string };
+
+export function PayloadInstanceDialog({ open, request, creating, onOpenChange, onCreate, onCreateMany }: { open: boolean; request: { id: number; name: string; body: string | null; bodyType: string }; creating: boolean; onOpenChange: (open: boolean) => void; onCreate: (body: string, name: string, selectionSummary: string) => void; onCreateMany: (instances: NewInstance[]) => void }) {
   const parsed = useMemo(() => {
     if (request.bodyType !== "json" || !request.body?.trim()) return null;
     try { return JSON.parse(request.body) as JsonValue; } catch { return null; }
@@ -132,6 +160,19 @@ export function PayloadInstanceDialog({ open, request, creating, onOpenChange, o
   const selectionCount = selected.size;
   const counterTitle = useMemo(() => significantSelection === null ? [] : selectionCounters(significantSelection), [significantSelection]);
   const instanceName = `${request.name} instance${counterTitle.length ? ` — ${counterTitle.join(", ")}` : ""}`.slice(0, 255);
+  const targets = useMemo(() => selectedPayload === OMIT ? [] : permuteTargets(selectedPayload, [], true), [selectedPayload]);
+  const permute = (target: PermuteTarget) => {
+    if (selectedPayload === OMIT) return;
+    onCreateMany(target.entries.map(({ key, value }) => {
+      const payload = replaceAt(selectedPayload, target.path, target.isArray ? [value] : { [key]: value });
+      const entryLabel = target.isArray ? (isObject(value) ? descriptiveLabel(value, `[${key}]`) : Array.isArray(value) ? `[${key}]` : String(value)) : key;
+      return {
+        name: `${request.name} — ${target.label}: ${entryLabel}`.slice(0, 255),
+        body: JSON.stringify(payload),
+        selectionSummary: JSON.stringify(significantPayload(payload, true), null, 2),
+      };
+    }));
+  };
   const toggle = (paths: string[], checked: boolean) => setSelected((current) => {
     const next = new Set(current); paths.forEach((item) => checked ? next.add(item) : next.delete(item)); return next;
   });
@@ -152,6 +193,14 @@ export function PayloadInstanceDialog({ open, request, creating, onOpenChange, o
       </div>}
       <div className="flex items-center justify-end gap-2">
         <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" disabled={targets.length === 0 || creating} title={targets.length === 0 ? "Select an object or array with at least two entries" : undefined}><Shuffle className="mr-1.5 h-3.5 w-3.5" />Permute by…</Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-h-80 border-zinc-800 bg-zinc-900 text-zinc-100">
+            {targets.map((target) => <DropdownMenuItem key={target.label} className="cursor-pointer" onSelect={() => permute(target)}>Permute by {target.label}<span className="ml-3 text-xs text-zinc-500">{target.entries.length} instances</span></DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button size="sm" className="bg-violet-600 text-white hover:bg-violet-500" disabled={!parsed || selectedPayload === OMIT || creating} onClick={() => selectedPayload !== OMIT && onCreate(JSON.stringify(selectedPayload), instanceName, selectionSummary)}>{creating ? "Creating…" : "Create instance"}</Button>
       </div>
     </DialogContent>

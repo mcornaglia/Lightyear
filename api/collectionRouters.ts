@@ -5,12 +5,13 @@ import {
   collections,
   httpMethods,
   folders,
+  projects,
   requestInstances,
   requests,
   runResults,
 } from "@db/schema";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { parseCollectionJson, type FolderStep } from "./importCollection";
+import { parseCollectionJson, parseProjectBundle, type FolderStep, type ParsedCollection } from "./importCollection";
 import { adoptImportedFolders, treeNodes, type ImportedFolder } from "./tree";
 import { pathOf } from "../shared/tree";
 import { parseCurl } from "./parseCurl";
@@ -27,6 +28,63 @@ async function requestNodeId(collectionId: number, folderId: number | null | und
   const folder = folderId == null ? undefined : await db.query.folders.findFirst({ where: eq(folders.id, folderId) });
   if (folder?.nodeId) return folder.nodeId;
   return (await db.query.collections.findFirst({ where: eq(collections.id, collectionId) }))?.nodeId ?? null;
+}
+
+/** Native-format export of a collection, or of just the topic/folder node `scopeNodeId` inside it. */
+async function buildCollectionExport(col: typeof collections.$inferSelect, scopeNodeId?: string) {
+  const db = getDb();
+  const folderRows = await db
+    .select()
+    .from(folders)
+    .where(eq(folders.collectionId, col.id))
+    .orderBy(asc(folders.sortOrder), asc(folders.id));
+  const folderById = new Map(folderRows.map((f) => [f.id, f]));
+  const nodes = await treeNodes();
+  const rootId = scopeNodeId ?? col.nodeId;
+  const pathOfRequest = (r: { nodeId: string | null; folderId: number | null }) =>
+    pathOf(nodes, r.nodeId ?? (r.folderId != null ? folderById.get(r.folderId)?.nodeId : null));
+  // Topics/folders between the export root and the request, outermost first.
+  const folderPathOf = (r: (typeof allRequests)[number]): FolderStep[] => {
+    const path = pathOfRequest(r);
+    const at = path.findIndex((node) => node.id === rootId);
+    if (at >= 0) {
+      return path
+        .slice(at + 1)
+        .filter((node) => node.type === "topic" || node.type === "folder")
+        .map((node) => ({ name: node.name, type: node.type as FolderStep["type"] }));
+    }
+    const folder = r.folderId != null ? folderById.get(r.folderId) : undefined;
+    return folder ? [{ name: folder.name, type: "folder" }] : [];
+  };
+  const allRequests = await db
+    .select()
+    .from(requests)
+    .where(eq(requests.collectionId, col.id))
+    .orderBy(asc(requests.sortOrder), asc(requests.id));
+  const reqs = scopeNodeId
+    ? allRequests.filter((r) => pathOfRequest(r).some((node) => node.id === scopeNodeId))
+    : allRequests;
+  return {
+    name: (scopeNodeId && nodes.find((n) => n.id === scopeNodeId)?.name) || col.name,
+    description: scopeNodeId ? undefined : (col.description ?? undefined),
+    requests: reqs.map((r) => ({
+      name: r.name,
+      method: r.method,
+      url: r.url,
+      headers: JSON.parse(r.headers || "[]"),
+      body: r.body,
+      bodyType: r.bodyType,
+      authType: r.authType,
+      bearerToken: r.bearerToken,
+      basicUsername: r.basicUsername,
+      basicPassword: r.basicPassword,
+      authScope: r.authScope,
+      timeoutMs: r.timeoutMs,
+      // Joined path for readers that only know a single folder name.
+      folder: folderPathOf(r).map((step) => step.name).join(" / ") || null,
+      folderPath: folderPathOf(r),
+    })),
+  };
 }
 
 export const collectionsRouter = createRouter({
@@ -101,58 +159,44 @@ export const collectionsRouter = createRouter({
   export: publicQuery
     .input(z.object({ id: z.number() }))
     .query(async ({ input }) => {
-      const db = getDb();
-      const col = await db.query.collections.findFirst({
+      const col = await getDb().query.collections.findFirst({
         where: eq(collections.id, input.id),
       });
       if (!col) throw new Error(`Collection ${input.id} not found`);
-      const folderRows = await db
-        .select()
-        .from(folders)
-        .where(eq(folders.collectionId, input.id))
-        .orderBy(asc(folders.sortOrder), asc(folders.id));
-      const folderById = new Map(folderRows.map((f) => [f.id, f]));
+      return buildCollectionExport(col);
+    }),
+
+  /**
+   * Export any tree node: a collection/view, a topic or folder (as a collection named after it),
+   * or a project (a bundle of its collections).
+   */
+  exportNode: publicQuery
+    .input(z.object({ nodeId: z.string() }))
+    .query(async ({ input }) => {
+      const db = getDb();
       const nodes = await treeNodes();
-      // Topics/folders between the collection and the request, outermost first.
-      const folderPathOf = (r: (typeof reqs)[number]): FolderStep[] => {
-        const nodeId = r.nodeId ?? (r.folderId != null ? folderById.get(r.folderId)?.nodeId : null);
-        const path = pathOf(nodes, nodeId);
-        const at = path.findIndex((node) => node.id === col.nodeId);
-        if (at >= 0) {
-          return path
-            .slice(at + 1)
-            .filter((node) => node.type === "topic" || node.type === "folder")
-            .map((node) => ({ name: node.name, type: node.type as FolderStep["type"] }));
-        }
-        const folder = r.folderId != null ? folderById.get(r.folderId) : undefined;
-        return folder ? [{ name: folder.name, type: "folder" }] : [];
-      };
-      const reqs = await db
-        .select()
-        .from(requests)
-        .where(eq(requests.collectionId, input.id))
-        .orderBy(asc(requests.sortOrder), asc(requests.id));
-      return {
-        name: col.name,
-        description: col.description ?? undefined,
-        requests: reqs.map((r) => ({
-          name: r.name,
-          method: r.method,
-          url: r.url,
-          headers: JSON.parse(r.headers || "[]"),
-          body: r.body,
-          bodyType: r.bodyType,
-          authType: r.authType,
-          bearerToken: r.bearerToken,
-          basicUsername: r.basicUsername,
-          basicPassword: r.basicPassword,
-          authScope: r.authScope,
-          timeoutMs: r.timeoutMs,
-          // Joined path for readers that only know a single folder name.
-          folder: folderPathOf(r).map((step) => step.name).join(" / ") || null,
-          folderPath: folderPathOf(r),
-        })),
-      };
+      const node = nodes.find((n) => n.id === input.nodeId);
+      if (!node) throw new Error("This item no longer exists");
+      if (node.type === "project") {
+        const project = await db.query.projects.findFirst({ where: eq(projects.nodeId, node.id) });
+        if (!project) throw new Error("Project not found");
+        const rows = await db
+          .select()
+          .from(collections)
+          .where(eq(collections.projectId, project.id))
+          .orderBy(asc(collections.sortOrder), asc(collections.id));
+        const exported = await Promise.all(rows.map((row) => buildCollectionExport(row)));
+        return {
+          name: node.name,
+          requestCount: exported.reduce((sum, c) => sum + c.requests.length, 0),
+          file: { name: node.name, collections: exported },
+        };
+      }
+      const owner = pathOf(nodes, node.id).reverse().find((n) => n.type === "collection" || n.type === "view");
+      const col = owner ? await db.query.collections.findFirst({ where: eq(collections.nodeId, owner.id) }) : undefined;
+      if (!owner || !col) throw new Error("Nothing to export here");
+      const file = await buildCollectionExport(col, owner.id === node.id ? undefined : node.id);
+      return { name: node.name, requestCount: file.requests.length, file };
     }),
 
   /** Import a collection from JSON (Postman v2.x or the native format). */
@@ -165,7 +209,7 @@ export const collectionsRouter = createRouter({
       }),
     )
     .mutation(async ({ input }) => {
-      const parsed = parseCollectionJson(input.json);
+      const importParsed = async (parsed: ParsedCollection) => {
       const db = getDb();
       const [{ id: collectionId }] = await db
         .insert(collections)
@@ -228,6 +272,20 @@ export const collectionsRouter = createRouter({
         imported: parsed.requests.length,
         folders: created.size,
         warnings: parsed.warnings,
+      };
+      };
+
+      // A project export carries several collections; anything else is a single one.
+      const results = [];
+      for (const parsed of parseProjectBundle(input.json) ?? [parseCollectionJson(input.json)]) {
+        results.push(await importParsed(parsed));
+      }
+      return {
+        collectionId: results[0].collectionId,
+        name: results.length === 1 ? results[0].name : `${results.length} collections`,
+        imported: results.reduce((sum, r) => sum + r.imported, 0),
+        folders: results.reduce((sum, r) => sum + r.folders, 0),
+        warnings: results.flatMap((r) => r.warnings),
       };
     }),
 });
@@ -562,6 +620,51 @@ export const requestInstancesRouter = createRouter({
       return db.query.requestInstances.findFirst({
         where: eq(requestInstances.id, id),
       });
+    }),
+
+  /** Create several instances of a request at once, e.g. one per permuted payload field. */
+  createMany: publicQuery
+    .input(
+      z.object({
+        requestId: z.number(),
+        instances: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(255),
+              body: z.string().max(1_000_000),
+              selectionSummary: z.string().max(1_000_000).optional(),
+            }),
+          )
+          .min(1)
+          .max(200),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const db = getDb();
+      const mother = await db.query.requests.findFirst({
+        where: eq(requests.id, input.requestId),
+      });
+      if (!mother) throw new Error("Mother request not found");
+      for (const instance of input.instances) {
+        try {
+          JSON.parse(instance.body);
+        } catch {
+          throw new Error("Instance payload must be valid JSON");
+        }
+      }
+      return db
+        .insert(requestInstances)
+        .values(
+          input.instances.map((instance) => ({
+            requestId: mother.id,
+            name: instance.name.trim() || `${mother.name} instance`,
+            selectionSummary: instance.selectionSummary ?? null,
+            url: mother.url,
+            body: instance.body,
+            bodyType: mother.bodyType,
+          })),
+        )
+        .returning({ id: requestInstances.id });
     }),
 
   /** Create an instance from the URL/body fields of a cURL command. */

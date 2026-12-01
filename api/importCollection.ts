@@ -589,6 +589,23 @@ function parseNative(
 
 // ── Entry point ─────────────────────────────────────────────────────────────
 
+/** A project export ({ name, collections: [native…] }); null for any other document. */
+export function parseProjectBundle(raw: string): ParsedCollection[] | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const record = obj as Record<string, unknown> | null;
+  if (!record || typeof record !== "object" || !Array.isArray(record.collections) || Array.isArray(record.requests)) return null;
+  const parsed = record.collections
+    .filter((collection) => Array.isArray(collection?.requests) && collection.requests.length > 0)
+    .map((collection) => parseCollectionJson(JSON.stringify(collection)));
+  if (parsed.length === 0) throw new Error("The project export contains no requests");
+  return parsed;
+}
+
 export function parseCollectionJson(raw: string): ParsedCollection {
   let obj: unknown;
   try {

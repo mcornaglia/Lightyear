@@ -73,6 +73,7 @@ import { ProjectVariablesDialog } from "@/components/project-variables-dialog";
 import { MultipartBodyEditor } from "@/components/multipart-body-editor";
 import { VariableField } from "@/components/variable-field";
 import { PayloadInstanceDialog } from "@/components/payload-instance-dialog";
+import { InstancePayloadLens } from "@/components/instance-payload-lens";
 import { editorRevision } from "@/lib/request-items";
 import { sessionHealth, type SessionHealth } from "@/lib/browserAuth";
 import { recordedCallAsCurl, type CurlShell } from "@/lib/history-curl";
@@ -183,20 +184,6 @@ const emptyEditor: EditorState = {
   wsSignalR: false,
 };
 
-const instanceDescriptionKeys = ["name", "title", "label", "displayName", "description"];
-function compactInstanceSelection(value: unknown, isRoot = false): unknown {
-  if (Array.isArray(value)) return value.map((entry) => compactInstanceSelection(entry));
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const descriptive = instanceDescriptionKeys.find((key) => typeof record[key] === "string" && record[key].trim());
-    if (!isRoot && descriptive) return record[descriptive];
-    return Object.fromEntries(Object.entries(record).filter(([key]) => !(key === "id" || key.endsWith("Id") || key.endsWith("_id"))).map(([key, entry]) => [key, compactInstanceSelection(entry)]));
-  }
-  return value;
-}
-function formatInstanceSelectionSummary(summary: string) {
-  try { return JSON.stringify(compactInstanceSelection(JSON.parse(summary), true), null, 2); } catch { return summary; }
-}
 
 function requestNameFromCurl(command: string) {
   const match = command.match(/https?:\/\/[^\s'"\\]+/i);
@@ -589,6 +576,13 @@ export default function Workspace() {
     },
     onError: (e) => toast.error(e.message),
   });
+  const createInstances = trpc.requestInstances.createMany.useMutation({
+    onSuccess: (data) => {
+      invalidateAll();
+      toast.success(`${data.length} instances created`);
+    },
+    onError: (e) => toast.error(e.message),
+  });
   const updateInstance = trpc.requestInstances.update.useMutation({
     onSuccess: () => {
       invalidateAll();
@@ -639,10 +633,10 @@ export default function Workspace() {
     onError: (e) => toast.error(e.message),
   });
 
-  const exportCollection = async (id: number, name: string) => {
+  const exportNode = async (nodeId: string, name: string) => {
     try {
-      const data = await utils.collections.export.fetch({ id });
-      const blob = new Blob([JSON.stringify(data, null, 2)], {
+      const data = await utils.collections.exportNode.fetch({ nodeId });
+      const blob = new Blob([JSON.stringify(data.file, null, 2)], {
         type: "application/json",
       });
       const url = URL.createObjectURL(blob);
@@ -651,7 +645,7 @@ export default function Workspace() {
       a.download = `${name.replace(/[^a-z0-9-_]+/gi, "_")}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success(`Exported "${name}" (${data.requests.length} requests)`);
+      toast.success(`Exported "${name}" (${data.requestCount} requests)`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Export failed");
     }
@@ -1038,14 +1032,12 @@ export default function Workspace() {
                 }}
               >
                 <GitBranch className="h-3 w-3 shrink-0 text-violet-400" />
-                <div className="min-w-0 flex-1">
-                  <span className="block truncate">{instance.name}</span>
-                  {instance.selectionSummary && (
-                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-4 text-zinc-500">
-                      {formatInstanceSelectionSummary(instance.selectionSummary)}
-                    </pre>
-                  )}
-                </div>
+                <span className="min-w-0 flex-1 truncate">{instance.name}</span>
+                <InstancePayloadLens
+                  name={instance.name}
+                  url={instance.url}
+                  body={instance.body ?? req.body}
+                />
                 {runningTargets.has(
                   executionTargetKey(req.id, instance.id),
                 ) && (
@@ -1660,11 +1652,9 @@ export default function Workspace() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          {collectionRow && (
-            <button title="Export as JSON" className={actionClass} onClick={() => exportCollection(collectionRow.id, node.name)}>
-              <Download className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <button title={`Export ${NODE_TYPES[node.type].label.toLowerCase()} as JSON`} className={actionClass} onClick={() => exportNode(node.id, node.name)}>
+            <Download className="h-3.5 w-3.5" />
+          </button>
           {projectRow && (
             <>
               <button title="Project variables (available as {{variableName}})" className={actionClass} onClick={() => setVariablesProject(projectRow)}>
@@ -3261,10 +3251,16 @@ export default function Workspace() {
         <PayloadInstanceDialog
           open={payloadInstanceRequest != null}
           request={payloadInstanceRequest}
-          creating={createInstance.isPending}
+          creating={createInstance.isPending || createInstances.isPending}
           onOpenChange={(open) => {
             if (!open) setPayloadInstanceRequest(null);
           }}
+          onCreateMany={(instances) =>
+            createInstances.mutate(
+              { requestId: payloadInstanceRequest.id, instances },
+              { onSuccess: () => setPayloadInstanceRequest(null) },
+            )
+          }
           onCreate={(body, name, selectionSummary) =>
             createInstance.mutate(
               { requestId: payloadInstanceRequest.id, body, name, selectionSummary },
