@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "./queries/connection";
 import { collections, folders, projects } from "@db/schema";
 import { folderAncestors } from "./tree";
+import { projectAuthOf } from "../src/lib/projectVariables";
 
 /**
  * An auth config with "inherit" already resolved away — ready for the
@@ -47,13 +48,15 @@ function concrete(entry: AuthCarrier, owner: string | null = null): ResolvedAuth
 
 /**
  * Resolves the effective auth for a request by walking the hierarchy
- * request → folder (and enclosing folders/topics) → collection → project. The closest level whose
+ * request → folder (and enclosing folders/topics) → collection → project (or its environment's own auth). The closest level whose
  * authType is not "inherit" wins (an explicit "none" stops the chain,
  * disabling auth inherited from above). Falls back to no auth.
+ * `environment` undefined means the project's active environment.
  */
 export async function resolveAuth(
   self: AuthCarrier,
   parent: { folderId?: number | null; collectionId?: number | null },
+  environment?: string | null,
 ): Promise<ResolvedAuth> {
   const own = concrete(self);
   if (own) return own;
@@ -88,7 +91,7 @@ export async function resolveAuth(
           where: eq(projects.id, collection.projectId),
         });
         if (project) {
-          const auth = concrete(project, `project:${project.id}`);
+          const auth = concrete(projectAuthOf(project, environment), `project:${project.id}`);
           if (auth) return auth;
         }
       }

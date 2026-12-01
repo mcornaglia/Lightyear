@@ -12,6 +12,7 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
   const report = useMemo(() => buildExecutionReport(results, rounds), [results, rounds]);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [includeWaterfall, setIncludeWaterfall] = useState(true);
+  const hasStages = report.rows.some((row) => row.stage);
   const download = (blob: Blob, extension: string) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -70,7 +71,7 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
         <caption className="sr-only">API execution times by user and execution number</caption>
         <thead className="sticky top-0 bg-zinc-950 text-zinc-300"><tr className="divide-x divide-zinc-800">
           <th scope="col" className="px-3 py-3">User</th>
-          <th scope="col" className="px-3 py-3">Stage</th>
+          {hasStages && <th scope="col" className="px-3 py-3">Stage</th>}
           <th scope="col" className="px-3 py-3">API</th>
           {report.columns.map((number) => <th scope="col" key={number} className="whitespace-nowrap px-3 py-3 text-right">Execution {number} (s)</th>)}
           {["Total Time", "Min", "Avg", "Max"].map((label) => <th scope="col" key={label} className="whitespace-nowrap bg-sky-100 px-3 py-3 text-right text-sky-950 dark:bg-sky-950 dark:text-sky-100">{label} (s)</th>)}
@@ -80,7 +81,7 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
             User {row.userIndex}
             {row.userName !== `User ${row.userIndex}` && <span className="mt-1 block font-normal text-zinc-400">{row.userName}</span>}
           </th>
-          <td className="whitespace-nowrap px-3 py-3 text-zinc-300">{row.stage || "—"}</td>
+          {hasStages && <td className="whitespace-nowrap px-3 py-3 text-zinc-300">{row.stage || "—"}</td>}
           <td className="min-w-40 px-3 py-3 text-zinc-200"><span className="mr-2 text-zinc-400">{row.method}</span>{row.api}</td>
           {report.columns.map((number) => {
             const result = row.executions.get(number);
@@ -95,7 +96,7 @@ export function ExecutionReport({ runId, results, rounds, finished, runStartedAt
           {executionReportKpis(row).map(({ label, seconds }) => <td key={label} className="whitespace-nowrap bg-sky-100 px-3 py-3 text-right font-mono font-semibold text-sky-950 dark:bg-sky-950 dark:text-sky-100">{seconds == null ? "—" : seconds.toFixed(3)}</td>)}
         </tr>)}</tbody>
         <tfoot className="sticky bottom-0 bg-zinc-950"><tr className="divide-x divide-zinc-800 border-t-2 border-zinc-700">
-          <th scope="row" colSpan={3} className="whitespace-nowrap px-3 py-3 font-semibold text-zinc-200">All users &amp; APIs</th>
+          <th scope="row" colSpan={hasStages ? 3 : 2} className="whitespace-nowrap px-3 py-3 font-semibold text-zinc-200">All users &amp; APIs</th>
           {report.columns.map((number) => {
             const seconds = executionColumnTotal(report.rows, number);
             return <td key={number} className="whitespace-nowrap px-3 py-3 text-right font-mono font-semibold text-zinc-200">{seconds == null ? "—" : seconds.toFixed(3)}</td>;

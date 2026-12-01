@@ -25,6 +25,9 @@ import { parseBrowserAuth, sessionHealth, type BrowserAuth, type SessionHealth }
 
 const selectClass = "h-9 rounded-md border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-200";
 
+// Select items cannot be empty: stands for the project's default (no environment).
+const DEFAULT_ENVIRONMENT = "__default__";
+
 const noticeClass: Record<SessionHealth["level"], string> = {
   ok: "border-emerald-900 bg-emerald-950/40 text-emerald-300",
   session: "border-zinc-800 bg-zinc-900 text-zinc-300",
@@ -67,6 +70,9 @@ export function AuthConfigDialog({
   variables = [],
   owner = null,
   environmentName = null,
+  environments = [],
+  editingEnvironment = null,
+  onEnvironmentChange,
   onCancel,
   onSave,
 }: {
@@ -81,6 +87,11 @@ export function AuthConfigDialog({
   /** The level being edited: its browser session is stored for it (its project's active environment fills the URL). */
   owner?: AuthOwner | null;
   environmentName?: string | null;
+  /** A project's environments: each can carry its own authentication (the dialog then offers a picker). */
+  environments?: string[];
+  /** The environment being edited; null is the project's default for all of them. */
+  editingEnvironment?: string | null;
+  onEnvironmentChange?: (environment: string | null) => void;
   onCancel: () => void;
   onSave: (value: AuthConfigValues) => void;
 }) {
@@ -110,6 +121,7 @@ export function AuthConfigDialog({
     url: browser.url,
     checkUrl: browser.checkUrl,
     checkEveryMin: browser.checkEveryMin,
+    environment: environmentName,
   };
   const siteReady = value.authType === "browser" && owner != null && browser.url.trim() !== "";
   const utils = trpc.useUtils();
@@ -157,6 +169,28 @@ export function AuthConfigDialog({
           )}
         </DialogHeader>
         <div className="space-y-3">
+          {environments.length > 0 && onEnvironmentChange && (
+            <div className="space-y-1.5">
+              <label className="block text-sm font-medium text-zinc-300">Environment</label>
+              <Select
+                value={editingEnvironment ?? DEFAULT_ENVIRONMENT}
+                onValueChange={(v) => onEnvironmentChange(v === DEFAULT_ENVIRONMENT ? null : v)}
+              >
+                <SelectTrigger className="h-9 w-full bg-zinc-900">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={DEFAULT_ENVIRONMENT}>All environments (default)</SelectItem>
+                  {environments.map((name) => (
+                    <SelectItem key={name} value={name}>{name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-zinc-500">
+                Each environment can have its own authentication; unsaved changes are lost when you switch.
+              </p>
+            </div>
+          )}
           <div className="space-y-1.5">
             <label className="block text-sm font-medium text-zinc-300">
               Authentication
@@ -172,7 +206,9 @@ export function AuthConfigDialog({
               </SelectTrigger>
               <SelectContent>
                 {!isProject && (
-                  <SelectItem value="inherit">Inherit from parent</SelectItem>
+                  <SelectItem value="inherit">
+                    {editingEnvironment != null ? "Use the project's default" : "Inherit from parent"}
+                  </SelectItem>
                 )}
                 <SelectItem value="none">No auth</SelectItem>
                 <SelectItem value="basic">
@@ -186,7 +222,9 @@ export function AuthConfigDialog({
             </Select>
             {value.authType === "inherit" && (
               <p className="text-xs text-zinc-500">
-                The closest parent with an auth config will be used.
+                {editingEnvironment != null
+                  ? "The authentication set for all environments applies."
+                  : "The closest parent with an auth config will be used."}
               </p>
             )}
           </div>

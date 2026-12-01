@@ -108,7 +108,7 @@ export function exportListBundle(db: Db, listId: number): { bundle: ListBundle; 
           name: project.name,
           variables: blankSecrets(parseProjectVariables(project.variables)),
           environments: parseProjectEnvironments(project.environments)
-            .map((env) => ({ ...env, variables: blankSecrets(env.variables) })),
+            .map((env) => ({ ...env, auth: undefined, variables: blankSecrets(env.variables) })),
         } : null,
         collection: collection.name,
         folder: request.folderId == null ? null : (folderById.get(request.folderId)?.name ?? null),

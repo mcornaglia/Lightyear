@@ -4,6 +4,7 @@ import { asc, eq, inArray } from "drizzle-orm";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { maskSecrets, sealEnvironments, sealPlaintext, sealVariables } from "./projectSecrets";
+import { parseProjectEnvironments } from "../src/lib/projectVariables";
 import {
   authTypes,
   projects,
@@ -108,6 +109,9 @@ export const projectsRouter = createRouter({
               name: z.string().trim().min(1).max(64),
               color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
               confirmSend: z.boolean().optional(),
+              auth: z
+                .object({ ...authConfigInput, authType: z.enum(authTypes).exclude(["inherit"]) })
+                .optional(),
               variables: z.array(projectVariableInput).max(200),
             }),
           )
@@ -125,6 +129,7 @@ export const projectsRouter = createRouter({
           name: env.name,
           color: env.color,
           confirmSend: env.confirmSend || undefined,
+          auth: env.auth,
           variables: normalizeVariables(env.variables),
         })),
         stored.environments,
@@ -147,6 +152,25 @@ export const projectsRouter = createRouter({
           ...(input.activeEnvironment !== undefined && { activeEnvironment: active }),
         })
         .where(eq(projects.id, input.id));
+    }),
+
+  /** Sets one environment's own auth ("inherit" removes it: the project's auth applies again). */
+  setEnvironmentAuth: publicQuery
+    .input(z.object({ id: z.number(), environment: z.string(), ...authConfigInput }))
+    .mutation(async ({ input }) => {
+      const { id, environment, authType, ...rest } = input;
+      const stored = await getDb().query.projects.findFirst({ where: eq(projects.id, id) });
+      if (!stored) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found." });
+      const environments = parseProjectEnvironments(stored.environments);
+      if (!environments.some((env) => env.name === environment)) {
+        throw new TRPCError({ code: "NOT_FOUND", message: `Environment "${environment}" not found.` });
+      }
+      const updated = environments.map((env) => {
+        if (env.name !== environment) return env;
+        const { auth: _removed, ...without } = env;
+        return authType === "inherit" ? without : { ...without, auth: { authType, ...rest } };
+      });
+      await getDb().update(projects).set({ environments: JSON.stringify(updated) }).where(eq(projects.id, id));
     }),
 
   /** Picks the environment whose variables override the project's (null: none). */

@@ -5,7 +5,7 @@ import { collections, folders, projects } from "@db/schema";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { openSecrets } from "./projectSecrets";
-import { effectiveProjectVariables } from "../src/lib/projectVariables";
+import { effectiveProjectVariables, projectAuthOf } from "../src/lib/projectVariables";
 import { parseBrowserAuth } from "../src/lib/browserAuth";
 import {
   browserSessionStatus,
@@ -22,9 +22,11 @@ const siteInput = z.object({
   url: z.string(),
   checkUrl: z.string().optional(),
   checkEveryMin: z.number().positive().optional(),
+  // The environment whose variables fill the URLs (null: none); omitted: the project's active one.
+  environment: z.string().nullable().optional(),
 });
 
-async function siteOf({ kind, id, url, checkUrl, checkEveryMin }: z.infer<typeof siteInput>) {
+async function siteOf({ kind, id, url, checkUrl, checkEveryMin, environment }: z.infer<typeof siteInput>) {
   const db = getDb();
   let projectId: number | null | undefined = kind === "project" ? id : undefined;
   let collectionId = kind === "collection" ? id : undefined;
@@ -39,7 +41,7 @@ async function siteOf({ kind, id, url, checkUrl, checkEveryMin }: z.infer<typeof
     projectId = collection.projectId;
   }
   const project = projectId == null ? undefined : await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
-  const variables = effectiveProjectVariables(project && openSecrets(project));
+  const variables = effectiveProjectVariables(project && openSecrets(project), environment);
   let check: { url: string; everyMs: number } | null = null;
   if (checkUrl?.trim() && checkEveryMin) {
     try {
@@ -56,15 +58,17 @@ export const browserAuthRouter = createRouter({
   overview: publicQuery.query(async () => {
     const db = getDb();
     const levels = [
-      ...(await db.query.projects.findMany({ where: eq(projects.authType, "browser") })).map((row) => ({ kind: "project" as const, row })),
-      ...(await db.query.collections.findMany({ where: eq(collections.authType, "browser") })).map((row) => ({ kind: "collection" as const, row })),
-      ...(await db.query.folders.findMany({ where: eq(folders.authType, "browser") })).map((row) => ({ kind: "folder" as const, row })),
+      ...(await db.query.projects.findMany())
+        .map((row) => ({ kind: "project" as const, row, auth: projectAuthOf(row) }))
+        .filter(({ auth }) => auth.authType === "browser"),
+      ...(await db.query.collections.findMany({ where: eq(collections.authType, "browser") })).map((row) => ({ kind: "collection" as const, row, auth: row })),
+      ...(await db.query.folders.findMany({ where: eq(folders.authType, "browser") })).map((row) => ({ kind: "folder" as const, row, auth: row })),
     ];
     return Promise.all(
-      levels.map(async ({ kind, row }) => {
+      levels.map(async ({ kind, row, auth: carrier }) => {
         const level = { kind, id: row.id, name: row.name, owner: `${kind}:${row.id}` };
         try {
-          const auth = parseBrowserAuth(row.authScope);
+          const auth = parseBrowserAuth(carrier.authScope);
           const { owner, site, check } = await siteOf({
             kind,
             id: row.id,

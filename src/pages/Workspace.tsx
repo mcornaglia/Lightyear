@@ -77,7 +77,7 @@ import { InstancePayloadLens } from "@/components/instance-payload-lens";
 import { editorRevision } from "@/lib/request-items";
 import { sessionHealth, type SessionHealth } from "@/lib/browserAuth";
 import { recordedCallAsCurl, type CurlShell } from "@/lib/history-curl";
-import { ENVIRONMENT_COLOR, effectiveProjectVariables, environmentStyle, parseProjectEnvironments } from "@/lib/projectVariables";
+import { ENVIRONMENT_COLOR, effectiveProjectVariables, environmentStyle, parseProjectEnvironments, projectAuthOf } from "@/lib/projectVariables";
 import {
   AsymptoteControls,
   ChartZoomSelection,
@@ -334,6 +334,8 @@ export default function Workspace() {
     kind: "project" | "collection" | "folder";
     id: number;
     name: string;
+    /** Projects only: the environment whose own auth is edited (null: the project's default). */
+    environment: string | null;
   } | null>(null);
   // Bumped on every open so AuthConfigDialog remounts with fresh values.
   const [authDialogNonce, setAuthDialogNonce] = useState(0);
@@ -616,6 +618,14 @@ export default function Workspace() {
     },
     onError: (e) => toast.error(e.message),
   });
+  const setEnvironmentAuth = trpc.projects.setEnvironmentAuth.useMutation({
+    onSuccess: (_data, variables) => {
+      invalidateAll();
+      setAuthDialog(null);
+      toast.success(`Auth saved for ${variables.environment}`);
+    },
+    onError: (e) => toast.error(e.message),
+  });
   const setCollectionAuth = trpc.collections.setAuth.useMutation({
     onSuccess: () => {
       invalidateAll();
@@ -878,6 +888,7 @@ export default function Workspace() {
     averageLatencyMs: number | null;
     body: string | null;
     bodyType: string;
+    authType: string;
   }) => {
     const isDragging = dragItem?.kind === "request" && dragItem.id === req.id;
     const isPicked = picked.size > 1 && picked.has(`request:${req.id}`);
@@ -928,6 +939,14 @@ export default function Workspace() {
           <span className="min-w-0 flex-1 truncate text-zinc-300">
             {req.name}
           </span>
+          {req.authType !== "inherit" && (
+            <KeyRound
+              className="h-3 w-3 shrink-0 animate-pulse text-violet-400"
+              aria-label={`${req.name} has its own authentication: ${req.authType}`}
+            >
+              <title>{`Own authentication: ${req.authType} (replaces the inherited one)`}</title>
+            </KeyRound>
+          )}
           {requestIsRunning && (
             <Loader2
               className="h-3.5 w-3.5 shrink-0 animate-spin text-violet-400"
@@ -1150,10 +1169,7 @@ export default function Workspace() {
         duration: health.level === "soon" ? 30_000 : Infinity,
         action: {
           label: "Authenticate",
-          onClick: () => {
-            setAuthDialogNonce((n) => n + 1);
-            setAuthDialog({ kind: entry.kind, id: entry.id, name: entry.name });
-          },
+          onClick: () => openAuthDialog(entry.kind, entry.id, entry.name),
         },
       });
     }
@@ -1164,8 +1180,13 @@ export default function Workspace() {
     id: number,
     name: string,
   ) => {
+    // A project with environments opens on the active one: that is the auth in use.
+    const project = kind === "project" ? projectsData.find((p) => p.id === id) : undefined;
+    const environment = project && parseProjectEnvironments(project.environments).some((env) => env.name === project.activeEnvironment)
+      ? project.activeEnvironment
+      : null;
     setAuthDialogNonce((n) => n + 1);
-    setAuthDialog({ kind, id, name });
+    setAuthDialog({ kind, id, name, environment });
   };
 
   const saveAuthDialog = (value: AuthConfigValues) => {
@@ -1178,7 +1199,9 @@ export default function Workspace() {
       basicPassword: value.basicPassword || null,
       authScope: value.authScope || null,
     };
-    if (authDialog.kind === "project") setProjectAuth.mutate(payload);
+    if (authDialog.kind === "project" && authDialog.environment != null)
+      setEnvironmentAuth.mutate({ ...payload, environment: authDialog.environment });
+    else if (authDialog.kind === "project") setProjectAuth.mutate(payload);
     else if (authDialog.kind === "collection")
       setCollectionAuth.mutate(payload);
     else setFolderAuth.mutate(payload);
@@ -1200,12 +1223,18 @@ export default function Workspace() {
           ? (collectionsQuery.data ?? []).find((c) => c.id === authDialog.id)
           : (foldersQuery.data ?? []).find((f) => f.id === authDialog.id);
     if (!row) return empty;
+    const own =
+      authDialog.kind === "project" && authDialog.environment != null
+        ? parseProjectEnvironments((row as { environments: string }).environments).find((env) => env.name === authDialog.environment)?.auth
+        : undefined;
+    if (authDialog.kind === "project" && authDialog.environment != null && !own) return empty;
+    const source = own ?? row;
     return {
-      authType: row.authType ?? "inherit",
-      bearerToken: row.bearerToken ?? "",
-      basicUsername: row.basicUsername ?? "",
-      basicPassword: row.basicPassword ?? "",
-      authScope: row.authScope ?? "",
+      authType: source.authType ?? "inherit",
+      bearerToken: source.bearerToken ?? "",
+      basicUsername: source.basicUsername ?? "",
+      basicPassword: source.basicPassword ?? "",
+      authScope: source.authScope ?? "",
     };
   };
 
@@ -1224,7 +1253,8 @@ export default function Workspace() {
   };
 
   // The variables the auth dialog's level resolves against, for {{variable}} suggestions.
-  const authDialogVariables = () => (authDialog ? effectiveProjectVariables(authDialogProject()) : []);
+  const authDialogVariables = () =>
+    authDialog ? effectiveProjectVariables(authDialogProject(), authDialog.kind === "project" ? authDialog.environment : undefined) : [];
 
   // --- Local Lightyear hierarchy -------------------------------------------
   // Structure (create, rename, move, delete) is stored in data/tree.json;
@@ -1673,20 +1703,27 @@ export default function Workspace() {
             </>
           )}
           {(projectRow || collectionRow || folderRow) && (() => {
-            const authType = (projectRow ?? collectionRow ?? folderRow)?.authType;
-            const authSet = authType != null && authType !== "inherit" && authType !== "none";
+            const authType = projectRow ? projectAuthOf(projectRow).authType : (collectionRow ?? folderRow)?.authType;
+            // Below the project everything inherits by default: a level with its own auth stands out by blinking.
+            const overrides = !projectRow && authType != null && authType !== "inherit";
+            const authSet = overrides || (authType != null && authType !== "inherit" && authType !== "none");
             const session =
               authType === "browser"
                 ? browserSessionHealth(
                     projectRow ? `project:${projectRow.id}` : collectionRow ? `collection:${collectionRow.id}` : `folder:${folderRow!.id}`,
                   )
                 : null;
-            const label = authSet ? `Authentication: ${authType} (inherited by everything below)` : "Authentication (inherited by everything below)";
+            const environmentNote = projectRow?.activeEnvironment ? ` for ${projectRow.activeEnvironment}` : "";
+            const label = overrides
+              ? `Own authentication: ${authType} (replaces the inherited one for everything below)`
+              : authSet
+                ? `Authentication${environmentNote}: ${authType} (inherited by everything below)`
+                : "Authentication (inherited by everything below)";
             return (
               <button
                 title={session ? `${label}\n${session.text}` : label}
                 aria-label={authSet ? `Authentication set: ${authType}${session ? `. ${session.text}` : ""}` : "Authentication"}
-                className={authSet ? "relative block text-violet-400 hover:text-violet-300" : actionClass}
+                className={authSet ? `relative block text-violet-400 hover:text-violet-300 ${overrides ? "animate-pulse" : ""}` : actionClass}
                 onClick={() =>
                   projectRow
                     ? openAuthDialog("project", projectRow.id, node.name)
@@ -3309,13 +3346,28 @@ export default function Workspace() {
               ? "Applied to every folder and request in this collection unless they override it."
               : "Applied to every request in this folder unless they override it."
         }
-        isProject={authDialog?.kind === "project"}
+        isProject={authDialog?.kind === "project" && authDialog.environment == null}
         initialValue={authDialogInitial()}
         variables={authDialogVariables()}
         owner={authDialog ? { kind: authDialog.kind, id: authDialog.id } : null}
-        environmentName={authDialogProject()?.activeEnvironment ?? null}
+        environmentName={
+          authDialog?.kind === "project"
+            ? authDialog.environment
+            : (authDialogProject()?.activeEnvironment ?? null)
+        }
+        environments={
+          authDialog?.kind === "project"
+            ? parseProjectEnvironments(authDialogProject()?.environments).map((env) => env.name)
+            : []
+        }
+        editingEnvironment={authDialog?.kind === "project" ? authDialog.environment : null}
+        onEnvironmentChange={(environment) => {
+          setAuthDialogNonce((n) => n + 1);
+          setAuthDialog((current) => current && { ...current, environment });
+        }}
         loading={
           setProjectAuth.isPending ||
+          setEnvironmentAuth.isPending ||
           setCollectionAuth.isPending ||
           setFolderAuth.isPending
         }

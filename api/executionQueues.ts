@@ -9,6 +9,15 @@ export function defaultStages(itemIds: readonly number[]): ExecStage[] {
   return [{ itemIds: [...itemIds], mode: "sequential", repeat: 1 }];
 }
 
+/** True when the stages are just the APIs one after another with no customization, i.e. the list uses no stages. */
+export function isStageless(stages: readonly ExecStage[], itemIds: readonly number[]): boolean {
+  const plain = stages.every((stage) =>
+    stage.mode === "sequential" && stage.repeat === 1 && !stage.name?.trim()
+    && stage.users == null && stage.rounds == null && stage.testType == null && stage.rampDelayMs == null);
+  const flat = stages.flatMap((stage) => stage.itemIds);
+  return plain && flat.length === itemIds.length && flat.every((id, i) => id === itemIds[i]);
+}
+
 /**
  * Build one independent execution queue per simulated user. A queue is a list
  * of steps; every call in a step runs concurrently, steps run one after another.

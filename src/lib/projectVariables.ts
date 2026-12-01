@@ -6,12 +6,22 @@ export type ProjectVariable = {
   environment?: { name: string; color: string };
 };
 
+export type EnvironmentAuth = {
+  authType: "none" | "basic" | "bearer" | "entra" | "session" | "browser";
+  bearerToken: string | null;
+  basicUsername: string | null;
+  basicPassword: string | null;
+  authScope: string | null;
+};
+
 export type ProjectEnvironment = {
   name: string;
   /** #rrggbb, shown on the project's environment flag. */
   color?: string;
   /** Ask "are you sure?" before every request sent with this environment. */
   confirmSend?: boolean;
+  /** Overrides the project's own authentication while this environment is in use; absent = use the project's. */
+  auth?: EnvironmentAuth;
   variables: ProjectVariable[];
 };
 
@@ -53,6 +63,22 @@ export function parseProjectVariables(raw: string | null | undefined) {
   return parseArray(raw).filter(isVariable);
 }
 
+const ENVIRONMENT_AUTH_TYPES = ["none", "basic", "bearer", "entra", "session", "browser"];
+
+function parseEnvironmentAuth(raw: unknown): EnvironmentAuth | undefined {
+  if (raw == null || typeof raw !== "object") return undefined;
+  const auth = raw as Record<string, unknown>;
+  if (typeof auth.authType !== "string" || !ENVIRONMENT_AUTH_TYPES.includes(auth.authType)) return undefined;
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  return {
+    authType: auth.authType as EnvironmentAuth["authType"],
+    bearerToken: text(auth.bearerToken),
+    basicUsername: text(auth.basicUsername),
+    basicPassword: text(auth.basicPassword),
+    authScope: text(auth.authScope),
+  };
+}
+
 export function parseProjectEnvironments(raw: string | null | undefined) {
   return parseArray(raw)
     .filter(
@@ -62,12 +88,37 @@ export function parseProjectEnvironments(raw: string | null | undefined) {
         typeof (item as ProjectEnvironment).name === "string" &&
         Array.isArray((item as ProjectEnvironment).variables),
     )
-    .map((env) => ({
-      name: env.name,
-      ...(typeof env.color === "string" && { color: env.color }),
-      ...(env.confirmSend === true && { confirmSend: true }),
-      variables: env.variables.filter(isVariable),
-    }));
+    .map((env) => {
+      const auth = parseEnvironmentAuth(env.auth);
+      return {
+        name: env.name,
+        ...(typeof env.color === "string" && { color: env.color }),
+        ...(env.confirmSend === true && { confirmSend: true }),
+        ...(auth && { auth }),
+        variables: env.variables.filter(isVariable),
+      };
+    });
+}
+
+/**
+ * The authentication a project hands down: the environment's own when it sets one, otherwise the project's.
+ * `environmentName` undefined means the active environment, null none.
+ */
+export function projectAuthOf(
+  project: {
+    authType: string;
+    bearerToken: string | null;
+    basicUsername: string | null;
+    basicPassword: string | null;
+    authScope: string | null;
+    environments?: string | null;
+    activeEnvironment?: string | null;
+  },
+  environmentName?: string | null,
+) {
+  const name = environmentName === undefined ? project.activeEnvironment : environmentName;
+  const env = parseProjectEnvironments(project.environments).find((item) => item.name === name);
+  return env?.auth ?? project;
 }
 
 /**

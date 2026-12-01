@@ -343,11 +343,12 @@ const oneByOne = (apis: SchemaApi[]): Stage[] =>
   apis.map((api) => ({ itemIds: [api.key], mode: "sequential", repeat: 1 }));
 
 /** True when the stages are just the APIs one after another with no customization, i.e. the list uses no stages. */
-const isStageless = (stages: Stage[], apis: SchemaApi[]) =>
-  stages.length === apis.length &&
-  stages.every((stage, i) =>
-    stage.itemIds.length === 1 && stage.itemIds[0] === apis[i].key && stage.mode === "sequential" && stage.repeat === 1 && !stage.name
+const isStageless = (stages: Stage[], apis: SchemaApi[]) => {
+  const flat = stages.flatMap((stage) => stage.itemIds);
+  return flat.length === apis.length && flat.every((key, i) => key === apis[i].key) && stages.every((stage) =>
+    stage.mode === "sequential" && stage.repeat === 1 && !stage.name?.trim()
     && stage.users == null && stage.rounds == null && stage.testType == null && stage.rampDelayMs == null);
+};
 
 function StagesToggle({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
   return (

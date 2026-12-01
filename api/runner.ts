@@ -16,7 +16,7 @@ import { Blob } from "node:buffer";
 import { getEntraAccessToken } from "./tokenService";
 import { getRequestDispatcher, getTlsSettings } from "./tlsConfig";
 import { resolveAuth } from "./authResolve";
-import { buildExecutionQueues, defaultStages, executeUserQueues } from "./executionQueues";
+import { buildExecutionQueues, defaultStages, executeUserQueues, isStageless } from "./executionQueues";
 import type { ExecStage, TestType } from "./executionQueues";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -691,7 +691,7 @@ async function persistResult(
     url: string;
   },
   outcome: ExecutionOutcome,
-  execution?: { execListItemId: number; userIndex: number; userName: string; executionNumber: number; stageName: string },
+  execution?: { execListItemId: number; userIndex: number; userName: string; executionNumber: number; stageName: string | null },
 ) {
   await getDb()
     .insert(runResults)
@@ -819,7 +819,7 @@ export async function runAdhoc(input: {
         ? await resolveAuth(input, {
             folderId: input.folderId,
             collectionId: input.collectionId,
-          })
+          }, input.environment)
         : input;
     const variables = await projectVariablesForCollection(
       input.collectionId,
@@ -847,7 +847,7 @@ export async function runAdhoc(input: {
 /** The editor's request as a curl command, with auth and variables resolved as Send would. */
 export async function requestAsCurl(input: Parameters<typeof runAdhoc>[0], shell: "bash" | "cmd") {
   const auth = input.authType === "inherit"
-    ? await resolveAuth(input, { folderId: input.folderId, collectionId: input.collectionId })
+    ? await resolveAuth(input, { folderId: input.folderId, collectionId: input.collectionId }, input.environment)
     : input;
   const variables = await projectVariablesForCollection(input.collectionId, input.environment);
   const fill = (value: string, where: string) => interpolateVariables(value, variables, where);
@@ -979,8 +979,10 @@ export async function startExecList(
   const baseUsers = virtualUserProfiles.length || users;
   const perStage = stages.some((s) => s.users != null || s.rounds != null || s.testType != null || s.rampDelayMs != null);
   type Target = ApiRequest & { execListItemId: number; stageName?: string };
+  // Stageless lists record no stage at all.
+  const staged = !isStageless(stages, items.map((item) => item.id));
   const tagStage = (req: Target, stage: ExecStage): Target =>
-    ({ ...req, stageName: stage.name?.trim() || `Stage ${stages.indexOf(stage) + 1}` });
+    staged ? { ...req, stageName: stage.name?.trim() || `Stage ${stages.indexOf(stage) + 1}` } : req;
   const phases = perStage
     ? stages.map((stage) => ({
         queues: buildExecutionQueues<Target>([stage], targetsByItemId, stage.users ?? baseUsers, stage.rounds ?? rounds, tagStage),
@@ -1062,7 +1064,7 @@ export async function startExecList(
         userIndex: index + 1,
         userName: virtualUser?.name ?? `User ${index + 1}`,
         executionNumber,
-        stageName: req.stageName ?? "Stage 1",
+        stageName: req.stageName ?? null,
       });
     }
   }
