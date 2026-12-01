@@ -1,5 +1,9 @@
 # Lightyear (LY)
 
+<p align="center">
+  <img src="public/brand/lightyear-logo.png" alt="Project Logo" width="200">
+</p>
+
 A standalone, offline, self-hosted API workbench: organize projects and API collections, fire HTTP and WebSocket requests with a Play button or on a schedule, run concurrent or ramped execution lists with virtual users, monitor latency/status metrics, and call APIs protected by Microsoft Entra SSO.
 
 ## Run it
