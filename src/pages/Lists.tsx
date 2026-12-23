@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -40,7 +40,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
@@ -50,6 +49,8 @@ import { ExecutionWaterfall } from "@/components/execution-waterfall";
 import { RunComparisonDialog } from "@/components/execution-compare";
 import { ConfirmDialog, NamePromptDialog } from "@/components/dialogs";
 import { TreePick } from "@/components/tree-pick";
+import { ICONS } from "@/lib/tree-pick";
+import { pathOf, type TreeNode } from "../../shared/tree";
 import { methodIcon, requestItems } from "@/lib/request-items";
 import {
   Dialog,
@@ -653,12 +654,18 @@ function RunSettingsEditor({ run, onChange }: { run: RunSettings; onChange: (run
 function ListCard({
   list,
   nodeOf,
+  depth,
+  open,
+  onToggle,
   onDeleted,
   onShowRecap,
   onRunDeleted,
 }: {
   list: ExecList;
   nodeOf: Map<number, string | null | undefined>;
+  depth: number;
+  open: boolean;
+  onToggle: () => void;
   onDeleted: () => void;
   onShowRecap: (runId: number) => void;
   onRunDeleted: (runId: number) => void;
@@ -819,30 +826,31 @@ function ListCard({
   };
 
   return (
-    <Card className="flex min-w-0 flex-col gap-2 border-zinc-800 bg-zinc-900 py-3">
-      <CardHeader className="space-y-0 px-3 pb-0 pt-0">
-        <div className="flex items-center justify-between gap-2">
-        <CardTitle className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <ListChecks className="h-4 w-4 shrink-0 text-violet-400" />
-          <span className="min-w-0 truncate" title={list.name}>{list.name}</span>
-          <span className="shrink-0 text-xs font-normal text-zinc-500">
-            {list.items.length} API{list.items.length === 1 ? "" : "s"}
-            {stageful && ` · ${list.plan!.stages.length} stage${list.plan!.stages.length === 1 ? "" : "s"}`}
-          </span>
+    <div className="ly-tree-node min-w-0" data-open={open}>
+      <div className="ly-tree-row" style={{ "--d": depth } as CSSProperties} onClick={onToggle}>
+        <button type="button" className="ly-tree-caret" aria-expanded={open}
+          aria-label={open ? `Collapse ${list.name}` : `Expand ${list.name}`}>
+          <span dangerouslySetInnerHTML={{ __html: ICONS.caret }} />
+        </button>
+        <ListChecks className="h-4 w-4 shrink-0 text-violet-400" />
+        <span className="min-w-0 flex-1 truncate text-zinc-100" title={list.name}>{list.name}</span>
+        <span className="shrink-0 text-zinc-500">
+          {list.items.length} API{list.items.length === 1 ? "" : "s"}
+          {stageful && ` · ${list.plan!.stages.length} stage${list.plan!.stages.length === 1 ? "" : "s"}`}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
           {/* Stages carry their own settings, so a single summary would mislead. */}
           {!multiStage && (runSettings ? (
             <button type="button" onClick={openSchema} title="Change in the execution schema"
-              className="min-w-0 truncate text-left text-[11px] font-normal text-zinc-400 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+              className="min-w-0 max-w-56 truncate text-left text-[11px] text-zinc-400 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
               {runSummary(runInput ?? runSettings)}
             </button>
           ) : (
             <button type="button" onClick={openSchema}
-              className="min-w-0 truncate text-left text-[11px] font-normal text-amber-400 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+              className="min-w-0 max-w-56 truncate text-left text-[11px] text-amber-400 hover:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
               Set mode, users and executions in the execution schema
             </button>
           ))}
-        </CardTitle>
-          <div className="flex shrink-0 items-center gap-1.5">
             <Button size="sm" className="h-7 bg-violet-600 px-2.5 text-white hover:bg-violet-500" disabled={busy || list.items.length === 0 || !runInput}
               title={runInput ? undefined : "Set mode, users and executions in the execution schema first"}
               onClick={() => runInput && run.mutate({ id: list.id, ...runInput })}>
@@ -865,10 +873,11 @@ function ListCard({
               disabled={del.isPending} onClick={() => del.mutate({ id: list.id })}>
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent className="flex flex-1 flex-col gap-2 px-3 pt-0">
+        </span>
+      </div>
+      {open && (
+        <div className="ly-tree-kids" style={{ "--d": depth + 1 } as CSSProperties}>
+          <div className="flex flex-col gap-2">
         <div className="relative">
           <button
             type="button"
@@ -1013,7 +1022,9 @@ function ListCard({
             )}
           </div>
         )}
-      </CardContent>
+          </div>
+        </div>
+      )}
 
       <RunComparisonDialog runIds={comparing} onClose={() => setComparing(null)} />
       {cloneOpen && (
@@ -1074,7 +1085,7 @@ function ListCard({
           </div>
         </DialogContent>
       </Dialog>
-    </Card>
+    </div>
   );
 }
 
@@ -1083,6 +1094,7 @@ export default function Lists() {
   const listsQuery = trpc.lists.list.useQuery();
   const requestsQuery = trpc.requests.listAll.useQuery();
   const instancesQuery = trpc.requestInstances.listAll.useQuery();
+  const treeQuery = trpc.tree.sync.useQuery(undefined, { retry: false });
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
@@ -1126,6 +1138,110 @@ export default function Lists() {
 
   const lists = (listsQuery.data ?? []) as ExecList[];
   const nodeOf = new Map((requestsQuery.data ?? []).map((r) => [r.id, (r as RequestRow).nodeId]));
+  const nodes = treeQuery.data?.nodes;
+
+  // Group rows default expanded, lists default collapsed; both persist per browser.
+  const [treeState, setTreeState] = useState<{ closed: Set<string>; open: Set<string> }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("ly.lists-tree.collapsed") || "null");
+      if (Array.isArray(saved)) return { closed: new Set(saved as string[]), open: new Set<string>() };
+      if (saved && typeof saved === "object") {
+        return { closed: new Set((saved.closed ?? []) as string[]), open: new Set((saved.open ?? []) as string[]) };
+      }
+    } catch {
+      /* ignore */
+    }
+    return { closed: new Set<string>(), open: new Set<string>() };
+  });
+  const persistTree = (state: { closed: Set<string>; open: Set<string> }) => {
+    try {
+      localStorage.setItem("ly.lists-tree.collapsed", JSON.stringify({ closed: [...state.closed], open: [...state.open] }));
+    } catch {
+      /* ignore */
+    }
+  };
+  const toggleGroup = (key: string) => setTreeState((state) => {
+    const closed = new Set(state.closed);
+    if (closed.has(key)) closed.delete(key);
+    else closed.add(key);
+    const next = { ...state, closed };
+    persistTree(next);
+    return next;
+  });
+  const toggleList = (id: number) => setTreeState((state) => {
+    const open = new Set(state.open);
+    const key = `list:${id}`;
+    if (open.has(key)) open.delete(key);
+    else open.add(key);
+    const next = { ...state, open };
+    persistTree(next);
+    return next;
+  });
+
+  // Lists file under the collection/view (or project) of their first request that resolves in the tree.
+  const tree = useMemo(() => {
+    if (nodes == null) return null;
+    type Row =
+      | { kind: "group"; key: string; type: string; name: string; depth: number; count: number }
+      | { kind: "list"; list: ExecList; depth: number };
+    const kidsOf = new Map<string | null, TreeNode[]>();
+    for (const n of nodes) kidsOf.set(n.parentId, [...(kidsOf.get(n.parentId) ?? []), n]);
+    const bySort = (a: TreeNode, b: TreeNode) =>
+      (a.sortOrder || 0) - (b.sortOrder || 0) || a.name.localeCompare(b.name);
+    const direct = new Map<string, ExecList[]>();
+    const unfiled: ExecList[] = [];
+    for (const list of lists) {
+      let group: TreeNode | null = null;
+      for (const item of list.items) {
+        const path = pathOf(nodes, nodeOf.get(item.requestId));
+        if (path.length) {
+          group = path.find((n) => n.type === "collection" || n.type === "view") ?? path.find((n) => n.type === "project") ?? null;
+          break;
+        }
+      }
+      if (group) direct.set(group.id, [...(direct.get(group.id) ?? []), list]);
+      else unfiled.push(list);
+    }
+    const rows: Row[] = [];
+    const emit = (project: TreeNode) => {
+      const own = direct.get(project.id) ?? [];
+      const parts = (kidsOf.get(project.id) ?? [])
+        .filter((n) => n.type === "collection" || n.type === "view")
+        .sort(bySort);
+      const counts = parts.map((p) => direct.get(p.id)?.length ?? 0);
+      const count = own.length + counts.reduce((a, b) => a + b, 0);
+      if (!count) return;
+      rows.push({ kind: "group", key: project.id, type: project.type, name: project.name, depth: 0, count });
+      parts.forEach((p, i) => {
+        if (!counts[i]) return;
+        rows.push({ kind: "group", key: p.id, type: p.type, name: p.name, depth: 1, count: counts[i] });
+        for (const l of direct.get(p.id)!) rows.push({ kind: "list", list: l, depth: 2 });
+      });
+      for (const l of own) rows.push({ kind: "list", list: l, depth: 1 });
+    };
+    for (const project of (kidsOf.get(null) ?? []).filter((n) => n.type === "project").sort(bySort)) emit(project);
+    if (unfiled.length) {
+      rows.push({ kind: "group", key: "unfiled", type: "unfiled", name: "Unfiled", depth: 0, count: unfiled.length });
+      for (const l of unfiled) rows.push({ kind: "list", list: l, depth: 1 });
+    }
+    return rows;
+  }, [lists, nodeOf, nodes]);
+
+  const visibleRows = useMemo(() => {
+    if (tree == null) return [];
+    const out: typeof tree = [];
+    let skip = Number.POSITIVE_INFINITY;
+    for (const row of tree) {
+      if (row.kind === "group") {
+        if (row.depth >= skip) continue;
+        out.push(row);
+        skip = treeState.closed.has(row.key) ? row.depth + 1 : Number.POSITIVE_INFINITY;
+      } else if (row.depth < skip) {
+        out.push(row);
+      }
+    }
+    return out;
+  }, [tree, treeState.closed]);
 
   // Picked APIs keyed by their position in the new list.
   const pickedItems = Array.from(selected).map((key) => {
@@ -1176,18 +1292,52 @@ export default function Lists() {
           <div className="flex h-48 items-center justify-center rounded-md border border-dashed border-zinc-800 text-sm text-zinc-600">
             No execution lists yet — create one and select the APIs to run.
           </div>
-        ) : (
-          <div className="execution-list-grid">
+        ) : tree == null ? (
+          <div className="ly-tree flex flex-col">
             {lists.map((l) => (
               <ListCard
                 key={l.id}
                 list={l}
                 nodeOf={nodeOf}
+                depth={0}
+                open={treeState.open.has(`list:${l.id}`)}
+                onToggle={() => toggleList(l.id)}
                 onDeleted={() => utils.lists.list.invalidate()}
                 onShowRecap={(runId) => setRecapRunId(runId)}
                 onRunDeleted={(runId) => setRecapRunId((open) => (open === runId ? null : open))}
               />
             ))}
+          </div>
+        ) : (
+          <div className="ly-tree flex flex-col">
+            {visibleRows.map((row) =>
+              row.kind === "group" ? (
+                <div key={`g:${row.key}`} className="ly-tree-node" data-open={!treeState.closed.has(row.key)}>
+                  <div className="ly-tree-row" style={{ "--d": row.depth } as CSSProperties} data-type={row.type}>
+                    <button type="button" className="ly-tree-caret" aria-expanded={!treeState.closed.has(row.key)}
+                      aria-label={`${treeState.closed.has(row.key) ? "Expand" : "Collapse"} ${row.name}`}
+                      onClick={() => toggleGroup(row.key)}>
+                      <span dangerouslySetInnerHTML={{ __html: ICONS.caret }} />
+                    </button>
+                    <span className="ly-tree-kind" dangerouslySetInnerHTML={{ __html: ICONS[row.type] || ICONS.folder }} />
+                    <span className="ly-tree-name" title={row.name}>{row.name}</span>
+                    <span className="ly-tree-count">{row.count}</span>
+                  </div>
+                </div>
+              ) : (
+                <ListCard
+                  key={`l:${row.list.id}`}
+                  list={row.list}
+                  nodeOf={nodeOf}
+                  depth={row.depth}
+                  open={treeState.open.has(`list:${row.list.id}`)}
+                  onToggle={() => toggleList(row.list.id)}
+                  onDeleted={() => utils.lists.list.invalidate()}
+                  onShowRecap={(runId) => setRecapRunId(runId)}
+                  onRunDeleted={(runId) => setRecapRunId((open) => (open === runId ? null : open))}
+                />
+              ),
+            )}
           </div>
         )}
         </div>

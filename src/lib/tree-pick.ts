@@ -31,7 +31,7 @@ export const ICONS: Record<string, string> = {
 const css = `
   .pzp { max-height: var(--pzp-height, 300px); overflow: auto; padding: 4px; font-size: 13px; line-height: 1.3; text-align: left; }
   .pzp svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-  .pzp-row { display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px 0 calc(2px + var(--d, 0) * 16px); border-radius: 6px; }
+  .pzp-row { display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px 0 calc(2px + var(--d, 0) * 16px); border-radius: 6px; user-select: none; }
   .pzp-row:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
   .pzp-row:has(> .pzp-pick > input:checked) { background: color-mix(in srgb, var(--pz-grid-edge, #8b5cf6) 18%, transparent); }
   .pzp .pzp-caret { display: inline-grid; place-items: center; width: 20px; height: 20px; min-height: 0; flex: none; margin: 0; padding: 0;
@@ -59,6 +59,15 @@ const css = `
     border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 13px; }
   @media (prefers-reduced-motion: reduce) { .pzp-caret svg { transition: none; } }`;
 
+// Inclusive slice of visual order between anchor and target box indices (shift+click range).
+export function shiftRange(visual: number[], anchor: number, keyIndex: number): number[] {
+  const a = visual.indexOf(anchor);
+  const b = visual.indexOf(keyIndex);
+  if (a < 0 || b < 0) return [];
+  const [lo, hi] = a < b ? [a, b] : [b, a];
+  return visual.slice(lo, hi + 1);
+}
+
 const esc = (value: unknown) =>
   String(value ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -82,6 +91,8 @@ export function mountPick(host: PickHost, options: PickOptions): PickHandle {
   let collapsed = new Set<string>();
   let query = "";
   let list: HTMLElement = host;
+  let anchor: number | null = null; // box index of last plain click (shift+click range start)
+  let pendingShift = false;
 
   if (o.search) {
     host.innerHTML =
@@ -89,6 +100,7 @@ export function mountPick(host: PickHost, options: PickOptions): PickHandle {
     list = host.lastElementChild as HTMLElement;
     (host.firstElementChild as HTMLInputElement).addEventListener("input", (event) => {
       query = (event.target as HTMLInputElement).value.trim().toLowerCase();
+      anchor = null; // filtering changes the box set; stale anchors would misfire
       render();
     });
   }
@@ -299,6 +311,10 @@ export function mountPick(host: PickHost, options: PickOptions): PickHandle {
 
   host.addEventListener("click", (event) => {
     const target = event.target as HTMLElement | null;
+    const box =
+      target?.closest<HTMLInputElement>("input[data-k]") ||
+      target?.closest("label.pzp-pick")?.querySelector<HTMLInputElement>("input[data-k]");
+    pendingShift = Boolean(box && host.contains(box)) && event.shiftKey;
     const toggle = target?.closest<HTMLElement>("[data-toggle]");
     if (!toggle || !host.contains(toggle)) return;
     event.preventDefault();
@@ -323,8 +339,21 @@ export function mountPick(host: PickHost, options: PickOptions): PickHandle {
     const value = new Set(o.value.map(String));
     const on = input.checked;
     if (o.mode === "many") {
-      keys.forEach((k) => (on ? value.add(k) : value.delete(k)));
+      const idx = Number(keyIndex);
+      // boxes[] is pushed inside-out; recompute visual order from the DOM each time.
+      const visual = [...host.querySelectorAll<HTMLInputElement>("input[data-k]")].map((el) =>
+        Number(el.dataset.k),
+      );
+      const range = pendingShift && anchor != null ? shiftRange(visual, anchor, idx) : [];
+      if (range.length) {
+        // container boxes participate as one unit
+        range.flatMap((i) => boxes[i]).forEach((k) => (on ? value.add(k) : value.delete(k)));
+      } else {
+        keys.forEach((k) => (on ? value.add(k) : value.delete(k)));
+        anchor = idx;
+      }
     }
+    pendingShift = false;
     o.value = o.mode === "many" ? [...value] : on ? [keys[0]] : [];
     render();
     o.onChange?.(o.value);
